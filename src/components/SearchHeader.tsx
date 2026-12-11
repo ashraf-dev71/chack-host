@@ -34,6 +34,7 @@ export function SearchHeader({
 }: SearchHeaderProps) {
   const [inputVal, setInputVal] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
+  const [linkCopyFailed, setLinkCopyFailed] = useState(false);
 
   // Keep the input in sync when a lookup comes from a shared link / preset / history.
   useEffect(() => {
@@ -50,8 +51,11 @@ export function SearchHeader({
     try {
       await navigator.clipboard.writeText(buildShareUrl(window.location.href, currentQuery || inputVal.trim()));
       setLinkCopied(true);
+      setLinkCopyFailed(false);
     } catch {
-      // clipboard unavailable
+      setLinkCopied(false);
+      setLinkCopyFailed(true);
+      setTimeout(() => setLinkCopyFailed(false), 2500);
     }
   };
 
@@ -123,7 +127,7 @@ export function SearchHeader({
               title={pick(lang, 'Copy a shareable link to this lookup', 'এই খোঁজের শেয়ারযোগ্য লিংক কপি করুন')}
             >
               {linkCopied ? <Check className="h-4 w-4 text-emerald-600" /> : <Link2 className="h-4 w-4 text-emerald-600" />}
-              <span className="hidden md:inline">{linkCopied ? t(lang, 'copied') : t(lang, 'share')}</span>
+              <span className="hidden md:inline">{linkCopyFailed ? pick(lang, 'Copy failed', 'কপি ব্যর্থ') : linkCopied ? t(lang, 'copied') : t(lang, 'share')}</span>
             </button>
           )}
 

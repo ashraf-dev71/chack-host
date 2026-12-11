@@ -1,5 +1,6 @@
 import type { DnsSecurityData, RdapInfo, SslInfo } from '../types';
 import {
+  isValidIpv6,
   parseCaaRecord,
   parseDkimRecord,
   parseDmarc,
@@ -92,20 +93,21 @@ export async function fetchSslInfo(domain: string): Promise<SslInfo> {
   }
 }
 
-async function fetchTxtRecords(name: string): Promise<string[]> {
+async function fetchTxtRecords(name: string): Promise<string[] | null> {
   try {
     const res = await fetchWithTimeout(
       `https://dns.google/resolve?name=${encodeURIComponent(name)}&type=TXT`,
       5000,
     );
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const data = await res.json();
+    if (typeof data?.Status === 'number' && data.Status !== 0 && data.Status !== 3) return null;
     if (!Array.isArray(data.Answer)) return [];
-    return data.Answer.filter((a: any) => a.type === 16).map((a: any) =>
-      String(a.data || '').replace(/"\s+"/g, '').replace(/^"|"$/g, ''),
+    return data.Answer.filter((a: any) => a?.type === 16).map((a: any) =>
+      String(a?.data || '').replace(/"\s+"/g, '').replace(/^"|"$/g, ''),
     );
   } catch {
-    return [];
+    return null; // unknown is not the same as missing
   }
 }
 
@@ -117,26 +119,37 @@ export async function fetchDnsSecurity(
 ): Promise<DnsSecurityData> {
   const [dmarcTxt, ...dkimResults] = await Promise.all([
     fetchTxtRecords(`_dmarc.${domain}`),
-    ...DKIM_SELECTORS.map(async (selector) => ({
-      selector,
-      record: parseDkimRecord(await fetchTxtRecords(`${selector}._domainkey.${domain}`)),
-    })),
+    ...DKIM_SELECTORS.map(async (selector) => {
+      const records = await fetchTxtRecords(`${selector}._domainkey.${domain}`);
+      return {
+        selector,
+        known: records !== null,
+        record: records ? parseDkimRecord(records) : null,
+      };
+    }),
   ]);
 
   const found = dkimResults.filter((r) => r.record);
+  const dkimKnown = dkimResults.some((r) => r.known);
   const caa = caaRaw.map(parseCaaRecord);
   const issue = caa.find((c) => c.tag === 'issue');
 
   return {
     spf: parseSpf(txtRecords),
-    dmarc: parseDmarc(dmarcTxt),
+    dmarc: dmarcTxt === null
+      ? { status: 'unknown', detail: 'DMARC lookup failed — status unknown.', detailKey: 'dmarc-unknown' }
+      : parseDmarc(dmarcTxt),
     dkim: {
-      status: found.length > 0 ? 'pass' : 'missing',
+      status: found.length > 0 ? 'pass' : dkimKnown ? 'missing' : 'unknown',
       record: found[0]?.record || undefined,
       detail:
         found.length > 0
           ? `DKIM key found for selector(s): ${found.map((f) => f.selector).join(', ')}.`
-          : `No DKIM key found for common selectors (${DKIM_SELECTORS.join(', ')}). A custom selector may still exist.`,
+          : dkimKnown
+            ? `No DKIM key found for common selectors (${DKIM_SELECTORS.join(', ')}). A custom selector may still exist.`
+            : 'DKIM lookup failed — status unknown.',
+      detailKey: found.length > 0 ? 'dkim-pass' : dkimKnown ? 'dkim-missing' : 'dkim-unknown',
+      detailValue: found.length > 0 ? found.map((f) => f.selector).join(', ') : DKIM_SELECTORS.join(', '),
       selectorsChecked: DKIM_SELECTORS,
       foundSelectors: found.map((f) => f.selector),
     },
@@ -148,10 +161,13 @@ export async function fetchDnsSecurity(
             detail: issue
               ? `CAA restricts certificate issuance to: ${issue.value}.`
               : 'CAA records present.',
+            detailKey: issue ? 'caa-restricted' : 'caa-present',
+            detailValue: issue?.value,
           }
         : {
             status: 'missing',
             detail: 'No CAA record — any certificate authority may issue for this domain.',
+            detailKey: 'caa-missing',
           },
     dnssecNote: 'See the WHOIS / RDAP card for DNSSEC delegation status.',
   };
@@ -179,6 +195,9 @@ const TYPE_CODES: Record<string, number> = {
 
 export async function fetchPropagation(domain: string, type: string): Promise<PropagationResult[]> {
   const code = TYPE_CODES[type];
+  if (!code) {
+    return DOH_RESOLVERS.map((resolver) => ({ resolver: resolver.name, answers: null, error: 'Unsupported record type' }));
+  }
   return Promise.all(
     DOH_RESOLVERS.map(async (resolver): Promise<PropagationResult> => {
       try {
@@ -191,7 +210,7 @@ export async function fetchPropagation(domain: string, type: string): Promise<Pr
           return { resolver: resolver.name, answers: null, error: `DNS status ${data.Status}` };
         }
         const answers = Array.isArray(data.Answer)
-          ? data.Answer.filter((a: any) => !code || a.type === code).map((a: any) => String(a.data))
+          ? data.Answer.filter((a: any) => a?.type === code && typeof a?.data === 'string').map((a: any) => a.data)
           : [];
         return { resolver: resolver.name, answers };
       } catch (e: any) {
@@ -206,40 +225,42 @@ export async function fetchPropagation(domain: string, type: string): Promise<Pr
 }
 
 /* ---------- Subdomains from CT logs (shares Cert Spotter cache with SSL) ---------- */
-const certSpotterCache = new Map<string, Promise<any[]>>();
+const certSpotterCache = new Map<string, { at: number; promise: Promise<any[]> }>();
+const CERT_SPOTTER_TTL_MS = 10 * 60 * 1000;
 
 export function fetchCertSpotterIssuances(domain: string): Promise<any[]> {
   const key = domain.toLowerCase();
-  if (!certSpotterCache.has(key)) {
-    if (certSpotterCache.size >= 30) {
-      const oldest = certSpotterCache.keys().next().value;
-      if (oldest) certSpotterCache.delete(oldest);
-    }
-    certSpotterCache.set(
-      key,
-      (async () => {
-        const res = await fetchWithTimeout(
-          `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(domain)}&include_subdomains=true&expand=dns_names&expand=issuer`,
-          12000,
-        );
-        if (res.status === 429) throw new Error('rate-limited');
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        return Array.isArray(data) ? data : [];
-      })().catch((e) => {
-        certSpotterCache.delete(key);
-        throw e;
-      }),
-    );
+  const cached = certSpotterCache.get(key);
+  if (cached && Date.now() - cached.at < CERT_SPOTTER_TTL_MS) return cached.promise;
+  if (cached) certSpotterCache.delete(key);
+  if (certSpotterCache.size >= 30) {
+    const oldest = certSpotterCache.keys().next().value;
+    if (oldest) certSpotterCache.delete(oldest);
   }
-  return certSpotterCache.get(key)!;
+  const promise = (async () => {
+    const res = await fetchWithTimeout(
+      `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(domain)}&include_subdomains=true&expand=dns_names&expand=issuer`,
+      12000,
+    );
+    if (res.status === 429) throw new Error('rate-limited');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  })().catch((e) => {
+    if (certSpotterCache.get(key)?.promise === promise) certSpotterCache.delete(key);
+    throw e;
+  });
+  certSpotterCache.set(key, { at: Date.now(), promise });
+  return promise;
 }
 
 export async function fetchSubdomains(domain: string): Promise<string[]> {
   try {
     const issuances = await fetchCertSpotterIssuances(domain);
     const names = issuances.flatMap((i: any) => (Array.isArray(i?.dns_names) ? i.dns_names : []));
-    return extractSubdomains(names, domain);
+    const found = extractSubdomains(names, domain);
+    if (found.length > 0) return found;
+    throw new Error('empty'); // crt.sh may still have names
   } catch (primaryErr: any) {
     // crt.sh fallback (CORS-enabled, can be slow)
     try {
@@ -254,6 +275,7 @@ export async function fetchSubdomains(domain: string): Promise<string[]> {
       );
       return extractSubdomains(names, domain);
     } catch {
+      if (primaryErr?.message === 'empty') return [];
       if (primaryErr?.message === 'rate-limited') {
         throw new Error('CT lookup is rate-limited right now — try again in a minute.');
       }
@@ -264,19 +286,24 @@ export async function fetchSubdomains(domain: string): Promise<string[]> {
 
 /* ---------- Visitor IPv4 / IPv6 ---------- */
 export async function fetchVisitorIps(): Promise<{ ipv4: string | null; ipv6: string | null }> {
-  const get = async (url: string): Promise<string | null> => {
+  const get = async (url: string, family: 4 | 6): Promise<string | null> => {
     try {
       const res = await fetchWithTimeout(url, 6000);
       if (!res.ok) return null;
       const data = await res.json();
-      return typeof data?.ip === 'string' ? data.ip : null;
+      if (typeof data?.ip !== 'string') return null;
+      const ip = data.ip.trim();
+      const valid = family === 4
+        ? /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(ip)
+        : isValidIpv6(ip.toLowerCase());
+      return valid ? ip : null;
     } catch {
       return null;
     }
   };
   const [ipv4, ipv6] = await Promise.all([
-    get('https://api4.ipify.org?format=json'),
-    get('https://api6.ipify.org?format=json'),
+    get('https://api4.ipify.org?format=json', 4),
+    get('https://api6.ipify.org?format=json', 6),
   ]);
   return { ipv4, ipv6 };
 }

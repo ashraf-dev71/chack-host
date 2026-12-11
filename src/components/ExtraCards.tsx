@@ -5,9 +5,9 @@ import {
 } from 'lucide-react';
 import type { IPDetails } from '../types';
 import { pick, t, type Lang } from '../i18n';
-import { csvCell, emailScore, isPrivateIpAddress, parseBulkInput, propagationSummary, type PropagationResult } from '../services/proLogic';
+import { csvCell, emailScore, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, type PropagationResult } from '../services/proLogic';
 import { fetchPropagation, fetchRdap, fetchSslInfo, fetchSubdomains, fetchVisitorIps } from '../services/proService';
-import { fetchIPDetails, resolveReverseDNS, sanitizeInput } from '../services/ipService';
+import { fetchIPDetails, resolveDomainToIP, resolveReverseDNS, sanitizeInput } from '../services/ipService';
 
 const card = 'rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6';
 const h2 = 'text-base font-bold text-slate-900 flex items-center gap-2';
@@ -18,7 +18,7 @@ const ghostBtn =
 
 function ErrorNote({ message }: { message: string }) {
   return (
-    <p className="mt-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
+    <p role="alert" className="mt-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
       <AlertTriangle className="h-4 w-4 shrink-0" /> {message}
     </p>
   );
@@ -49,7 +49,9 @@ export function PropagationCard({ domain, lang, onSummary }: {
       if (seq !== runSeq.current) return;
       setResults(r);
       const s = propagationSummary(r);
-      onSummary?.(`${runType} record for ${runDomain}: ${s.percent}% of resolvers agree (${s.responded} responded)`);
+      onSummary?.(lang === 'bn'
+        ? `${runDomain}-এর ${runType} রেকর্ড: ${s.percent}% রিজলভার একমত (${s.responded}টি সাড়া দিয়েছে)${s.tied ? ' — কোনো সংখ্যাগরিষ্ঠ উত্তর নেই' : ''}`
+        : `${runType} record for ${runDomain}: ${s.percent}% of resolvers agree (${s.responded} responded)${s.tied ? ' — no majority answer' : ''}`);
       if (s.responded === 0) setError(pick(lang, 'No resolver responded. Check your connection and retry.', 'কোনো রিজলভার সাড়া দেয়নি। কানেকশন দেখে আবার চেষ্টা করুন।'));
     } catch {
       if (seq === runSeq.current) setError(pick(lang, 'Propagation check failed.', 'প্রোপাগেশন চেক ব্যর্থ হয়েছে।'));
@@ -97,7 +99,7 @@ export function PropagationCard({ domain, lang, onSummary }: {
               </span>
               {r.answers !== null && (
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${summary!.matches[i] ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {summary!.matches[i] ? pick(lang, 'Match', 'মিলেছে') : pick(lang, 'Differs', 'আলাদা')}
+                  {summary!.tied ? pick(lang, 'No majority', 'সংখ্যাগরিষ্ঠ নেই') : summary!.matches[i] ? pick(lang, 'Match', 'মিলেছে') : pick(lang, 'Differs', 'আলাদা')}
                 </span>
               )}
             </div>
@@ -119,6 +121,7 @@ export function SubdomainCard({ domain, lang, onSelect }: {
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const runSeq = useRef(0);
 
   useEffect(() => { runSeq.current++; setSubs(null); setError(null); setShowAll(false); setLoading(false); }, [domain]);
@@ -155,12 +158,17 @@ export function SubdomainCard({ domain, lang, onSelect }: {
               try {
                 await navigator.clipboard.writeText(subs.join('\n'));
                 setCopied(true);
+                setCopyFailed(false);
                 setTimeout(() => setCopied(false), 2000);
-              } catch { /* ignore */ }
+              } catch {
+                setCopied(false);
+                setCopyFailed(true);
+                setTimeout(() => setCopyFailed(false), 2500);
+              }
             }}
           >
             {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-            {copied ? t(lang, 'copied') : t(lang, 'copyAll')}
+            {copyFailed ? pick(lang, 'Copy failed', 'কপি ব্যর্থ') : copied ? t(lang, 'copied') : t(lang, 'copyAll')}
           </button>
         )}
       </div>
@@ -194,29 +202,46 @@ export function SubdomainCard({ domain, lang, onSelect }: {
 /* ---------------- Email deliverability score ---------------- */
 export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: Lang }) {
   const [ptrOk, setPtrOk] = useState<boolean | null>(null);
+  const [ptrChecking, setPtrChecking] = useState(true);
   const domain = details.queriedDomain;
   const dns = details.dnsData;
+  const mxHost = dns?.mx?.[0]?.host;
 
   useEffect(() => {
     let cancelled = false;
     setPtrOk(null);
-    resolveReverseDNS(details.ip)
-      .then((host) => {
-        if (cancelled) return;
-        // string = PTR exists, null = confirmed none, undefined = unknown
-        setPtrOk(host === undefined ? null : Boolean(host));
-      })
-      .catch(() => !cancelled && setPtrOk(null));
+    setPtrChecking(true);
+    (async () => {
+      try {
+        if (!mxHost) {
+          if (!cancelled) { setPtrOk(null); setPtrChecking(false); }
+          return;
+        }
+        // PTR belongs to the mail host's IP, not the website/CDN A record.
+        const cleanMx = sanitizeInput(mxHost.replace(/\.$/, '')).clean;
+        const resolved = await resolveDomainToIP(cleanMx);
+        const host = await resolveReverseDNS(resolved.primaryIP);
+        if (!cancelled) setPtrOk(host === undefined ? null : Boolean(host));
+      } catch {
+        if (!cancelled) setPtrOk(null); // unknown: excluded, not penalised
+      } finally {
+        if (!cancelled) setPtrChecking(false);
+      }
+    })();
     return () => { cancelled = true; };
-  }, [details.ip]);
+  }, [mxHost]);
 
   if (!domain || !dns) return null;
   const { score, items } = emailScore({
     mxCount: dns.mx.length,
     spfRecord: dns.security?.spf.record,
     dmarcRecord: dns.security?.dmarc.record,
-    dkimFound: (dns.security?.dkim.foundSelectors.length || 0) > 0,
+    dmarcKnown: dns.security ? dns.security.dmarc.status !== 'unknown' : false,
+    dkimFound: !dns.security || dns.security.dkim.status === 'unknown'
+      ? null
+      : (dns.security.dkim.foundSelectors.length || 0) > 0,
     ptrOk,
+    lang,
   });
 
   return (
@@ -226,13 +251,25 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
         <div className={`text-4xl font-extrabold ${score >= 80 ? 'text-emerald-600' : score >= 50 ? 'text-amber-600' : 'text-rose-600'}`}>
           {score}<span className="text-base text-slate-400">/100</span>
         </div>
-        <div className="flex-1 h-3 rounded-full bg-slate-100 overflow-hidden">
+        <div
+          className="flex-1 h-3 rounded-full bg-slate-100 overflow-hidden"
+          role="progressbar"
+          aria-label={t(lang, 'emailScore')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={score}
+        >
           <div
             className={`h-full rounded-full ${score >= 80 ? 'bg-emerald-500' : score >= 50 ? 'bg-amber-500' : 'bg-rose-500'}`}
             style={{ width: `${score}%` }}
           />
         </div>
       </div>
+      {ptrChecking && (
+        <p role="status" className="mt-2 text-[11px] text-slate-500">
+          {pick(lang, 'Checking mail-host PTR… score may update.', 'মেইল হোস্টের PTR চেক হচ্ছে… স্কোর বদলাতে পারে।')}
+        </p>
+      )}
       <div className="mt-4 space-y-2">
         {items.map((item) => (
           <div key={item.label} className="flex items-start justify-between gap-3 text-xs">
@@ -259,17 +296,26 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
   const [candidates, setCandidates] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [webRtcError, setWebRtcError] = useState<string | null>(null);
 
   const runSeq = useRef(0);
   const run = async () => {
     const seq = ++runSeq.current;
     setLoading(true);
     setError(null);
+    setWebRtcError(null);
     try {
-      const [visitorIps, cand] = await Promise.all([fetchVisitorIps(), collectWebRtcCandidates()]);
+      const [visitorResult, candResult] = await Promise.allSettled([fetchVisitorIps(), collectWebRtcCandidates()]);
       if (seq !== runSeq.current) return;
-      setIps(visitorIps);
-      setCandidates(cand);
+      if (visitorResult.status === 'fulfilled') setIps(visitorResult.value);
+      if (candResult.status === 'fulfilled') setCandidates(candResult.value);
+      else {
+        setCandidates(null);
+        setWebRtcError(pick(lang, 'WebRTC check unavailable in this browser; IPv4/IPv6 results above are still valid.', 'এই ব্রাউজারে WebRTC চেক পাওয়া যাচ্ছে না; উপরের IPv4/IPv6 ফল ঠিক আছে।'));
+      }
+      if (visitorResult.status === 'rejected' && candResult.status === 'rejected') {
+        throw visitorResult.reason;
+      }
     } catch (e: any) {
       if (seq === runSeq.current) setError(e?.message || pick(lang, 'Leak check failed in this browser.', 'এই ব্রাউজারে লিক চেক ব্যর্থ হয়েছে।'));
     } finally {
@@ -279,8 +325,12 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
 
   const publicCandidates = (candidates || []).filter((c) => !isPrivateIpAddress(c));
   const localCandidates = (candidates || []).filter((c) => isPrivateIpAddress(c));
-  const leakCandidates = publicIp
-    ? publicCandidates.filter((c) => c !== publicIp && c !== ips?.ipv4 && c !== ips?.ipv6)
+  const knownPublicIps = [publicIp, ips?.ipv4, ips?.ipv6]
+    .filter((ip): ip is string => Boolean(ip))
+    .map(normalizeIpAddress);
+  const canCompareLeak = knownPublicIps.length > 0;
+  const leakCandidates = canCompareLeak
+    ? publicCandidates.filter((c) => !knownPublicIps.includes(normalizeIpAddress(c)))
     : [];
 
   return (
@@ -291,6 +341,7 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
         {loading ? t(lang, 'checking') : t(lang, 'run')}
       </button>
       {error && <ErrorNote message={error} />}
+      {webRtcError && <ErrorNote message={webRtcError} />}
       {ips && (
         <div className="mt-4 space-y-2 text-xs">
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex justify-between gap-2 flex-wrap">
@@ -316,8 +367,10 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
               <p className="font-mono text-slate-600 break-all">
                 {pick(lang, 'Public', 'পাবলিক')}: {publicCandidates.join(', ') || pick(lang, 'none', 'নেই')} · {pick(lang, 'Local', 'লোকাল')}: {localCandidates.join(', ') || pick(lang, 'none', 'নেই')}
               </p>
-              <p className={`p-2.5 rounded-lg font-semibold ${leakCandidates.length ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}`}>
-                {leakCandidates.length
+              <p className={`p-2.5 rounded-lg font-semibold ${leakCandidates.length ? 'bg-rose-50 text-rose-800 border border-rose-200' : canCompareLeak ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
+                {!canCompareLeak && publicCandidates.length > 0
+                  ? pick(lang, 'Cannot compare WebRTC candidates because your public IP could not be detected — this is not a “no leak” result.', 'পাবলিক IP শনাক্ত না হওয়ায় WebRTC ক্যান্ডিডেট তুলনা করা যাচ্ছে না — এটি “লিক নেই” ফল নয়।')
+                  : leakCandidates.length
                   ? (lang === 'bn'
                       ? `সম্ভাব্য লিক: WebRTC ${leakCandidates.join(', ')} প্রকাশ করছে, যা আপনার শনাক্ত পাবলিক IP থেকে আলাদা। VPN হয়তো WebRTC ঢাকছে না।`
                       : `Possible leak: WebRTC exposes ${leakCandidates.join(', ')}, which differs from your detected public IP. A VPN may not be covering WebRTC.`)
@@ -349,6 +402,7 @@ function collectWebRtcCandidates(): Promise<string[]> {
     const finish = () => {
       if (finished) return;
       finished = true;
+      pc.onicecandidate = null;
       try { pc.close(); } catch { /* ignore */ }
       resolve([...found]);
     };
@@ -363,7 +417,15 @@ function collectWebRtcCandidates(): Promise<string[]> {
       const addr = parts[4];
       if (addr) found.add(addr);
     };
-    pc.createDataChannel('check');
+    try {
+      pc.createDataChannel('check');
+    } catch {
+      clearTimeout(timer);
+      pc.onicecandidate = null;
+      try { pc.close(); } catch { /* ignore */ }
+      reject(new Error('WebRTC is blocked in this browser.'));
+      return;
+    }
     pc.createOffer()
       .then((offer) => pc.setLocalDescription(offer))
       .catch(() => {
@@ -481,7 +543,7 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
         .map(csvCell)
         .join(','),
     );
-    download('bulk-check.csv', [header, ...lines].join('\n'), 'text/csv');
+    download('bulk-check.csv', '\uFEFF' + [header, ...lines].join('\r\n'), 'text/csv;charset=utf-8');
   };
 
   return (
@@ -542,7 +604,18 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
                   title={r.status === 'ok' ? pick(lang, 'Open full lookup', 'সম্পূর্ণ খোঁজ খুলুন') : undefined}
                 >
                   <td className="py-2 pr-3 font-mono font-semibold text-slate-800 break-all">
-                    <Globe2 className="h-3.5 w-3.5 inline mr-1 text-slate-400" />{r.query}
+                    {r.status === 'ok' ? (
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); onSelect(r.query); }}
+                        className="text-left font-mono font-semibold text-blue-700 hover:underline break-all cursor-pointer"
+                        aria-label={`${pick(lang, 'Open full lookup for', 'সম্পূর্ণ খোঁজ খুলুন:')} ${r.query}`}
+                      >
+                        <Globe2 className="h-3.5 w-3.5 inline mr-1 text-slate-400" />{r.query}
+                      </button>
+                    ) : (
+                      <><Globe2 className="h-3.5 w-3.5 inline mr-1 text-slate-400" />{r.query}</>
+                    )}
                   </td>
                   {r.status === 'error' ? (
                     <td colSpan={6} className="py-2 text-rose-600">{r.error}</td>

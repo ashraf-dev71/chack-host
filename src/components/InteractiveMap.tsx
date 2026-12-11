@@ -102,6 +102,7 @@ export function InteractiveMap({
   const [activeTile, setActiveTile] = useState<TileSource>('osm');
   const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
   const [copiedCoords, setCopiedCoords] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const lat = Number(latitude);
@@ -257,9 +258,12 @@ export function InteractiveMap({
     try {
       await navigator.clipboard.writeText(`${lat.toFixed(6)}, ${lng.toFixed(6)}`);
       setCopiedCoords(true);
+      setCopyFailed(false);
       setTimeout(() => setCopiedCoords(false), 2000);
     } catch {
-      // fallback
+      setCopiedCoords(false);
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 2500);
     }
   };
 
@@ -393,7 +397,7 @@ export function InteractiveMap({
               title={Tx('Copy GPS coordinates', 'GPS স্থানাঙ্ক কপি করুন')}
             >
               {copiedCoords ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-400" />}
-              <span>{lat.toFixed(4)}, {lng.toFixed(4)}</span>
+              <span>{copyFailed ? Tx('Copy failed', 'কপি ব্যর্থ') : `${lat.toFixed(4)}, ${lng.toFixed(4)}`}</span>
             </button>
           )}
 
@@ -401,8 +405,8 @@ export function InteractiveMap({
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
 
-          {/* Recenter button */}
-          {hasValidCoords && (
+          {/* Recenter button (Leaflet only; Google iframe cannot be recentred) */}
+          {hasValidCoords && mapMode === 'leaflet' && (
             <button
               id="recenter-map-btn"
               onClick={handleRecenter}

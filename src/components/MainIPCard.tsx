@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { 
   Copy, 
   Check, 
@@ -35,32 +35,45 @@ export function MainIPCard({
 }: MainIPCardProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [copiedIP, setCopiedIP] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+  const markCopied = (setter: (value: boolean) => void) => {
+    window.clearTimeout(copyTimer.current);
+    setCopiedIP(false); setCopiedDomain(false); setCopiedSummary(false); setCopyFailed(false);
+    setter(true);
+    copyTimer.current = window.setTimeout(() => setter(false), 2000);
+  };
+  const markCopyFailed = () => {
+    window.clearTimeout(copyTimer.current);
+    setCopiedIP(false); setCopiedDomain(false); setCopiedSummary(false); setCopyFailed(true);
+    copyTimer.current = window.setTimeout(() => setCopyFailed(false), 2500);
+  };
 
   const handleCopyIP = async () => {
     try {
       await navigator.clipboard.writeText(details.ip);
-      setCopiedIP(true);
-      setTimeout(() => setCopiedIP(false), 2000);
+      markCopied(setCopiedIP);
     } catch {
-      // fallback
+      markCopyFailed();
     }
   };
 
   const handleCopySummary = async () => {
-    const summary = `${details.queriedDomain ? `Queried Domain: ${details.queriedDomain}\n` : ''}IP Address: ${details.ip} (${details.type})
-Location: ${details.city}, ${details.region}, ${details.country} (${details.countryCode})
-Coordinates: ${details.latitude}, ${details.longitude}
-ISP / Org: ${details.connection.isp || details.connection.org || 'Unknown'}
+    const summary = `${details.queriedDomain ? `${L('Queried Domain', 'খোঁজা ডোমেইন')}: ${details.queriedDomain}\n` : ''}${L('IP Address', 'IP ঠিকানা')}: ${details.ip} (${details.type})
+${L('Location', 'অবস্থান')}: ${details.city}, ${details.region}, ${details.country} (${details.countryCode})
+${L('Coordinates', 'স্থানাঙ্ক')}: ${details.latitude}, ${details.longitude}
+ISP / ${L('Org', 'প্রতিষ্ঠান')}: ${details.connection.isp || details.connection.org || L('Unknown', 'অজানা')}
 ASN: ${details.connection.asn || 'N/A'}
-Timezone: ${details.timezone.id} (${details.timezone.utc || 'UTC'})
-Source: ${details.source}`;
+${L('Timezone', 'টাইমজোন')}: ${details.timezone.id} (${details.timezone.utc || 'UTC'})
+${L('Source', 'উৎস')}: ${details.source}`;
     try {
       await navigator.clipboard.writeText(summary);
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 2000);
+      markCopied(setCopiedSummary);
     } catch {
-      // fallback
+      markCopyFailed();
     }
   };
 
@@ -113,18 +126,17 @@ Source: ${details.source}`;
                   onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(details.queriedDomain || '');
-                      setCopiedIP(true);
-                      setTimeout(() => setCopiedIP(false), 2000);
-                    } catch {}
+                      markCopied(setCopiedDomain);
+                    } catch { markCopyFailed(); }
                   }}
                   className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
-                    copiedIP
+                    copiedDomain
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
                       : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
                   }`}
                   title={L('Copy domain name', 'ডোমেইন নাম কপি করুন')} aria-label={L('Copy domain name', 'ডোমেইন নাম কপি করুন')}
                 >
-                  {copiedIP ? <Check className="h-5 w-5 text-emerald-600" /> : <Copy className="h-5 w-5" />}
+                  {copiedDomain ? <Check className="h-5 w-5 text-emerald-600" /> : <Copy className="h-5 w-5" />}
                 </button>
               </div>
 
@@ -140,7 +152,7 @@ Source: ${details.source}`;
                   className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
                   title={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')} aria-label={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')}
                 >
-                  <Copy className="h-3.5 w-3.5" />
+                  {copiedIP ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
               </div>
             </div>
@@ -206,7 +218,7 @@ Source: ${details.source}`;
             ) : (
               <Share2 className="h-4 w-4 text-blue-600" />
             )}
-            <span>{copiedSummary ? L('Summary Copied!', 'সারাংশ কপি হয়েছে!') : L('Copy Summary', 'সারাংশ কপি')}</span>
+            <span>{copyFailed ? L('Copy failed', 'কপি ব্যর্থ') : copiedSummary ? L('Summary Copied!', 'সারাংশ কপি হয়েছে!') : L('Copy Summary', 'সারাংশ কপি')}</span>
           </button>
 
           <button

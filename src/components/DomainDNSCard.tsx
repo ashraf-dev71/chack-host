@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { 
   Globe2, 
   Server, 
@@ -11,7 +11,7 @@ import {
   Layers,
   ArrowRight
 } from 'lucide-react';
-import { DomainDNSData } from '../types';
+import type { DomainDNSData, DnsSecurityItem } from '../types';
 import { pick, type Lang } from '../i18n';
 
 interface DomainDNSCardProps {
@@ -32,16 +32,23 @@ export function DomainDNSCard({
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [activeTab, setActiveTab] = useState<RecordTab>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
   const [copiedZone, setCopiedZone] = useState(false);
+  const [zoneCopyFailed, setZoneCopyFailed] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
 
   const handleCopy = async (text: string, key: string) => {
+    window.clearTimeout(copyTimer.current);
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(key);
-      setTimeout(() => setCopiedKey(null), 2000);
+      setCopyFailedKey(null);
     } catch {
-      // fallback
+      setCopiedKey(null);
+      setCopyFailedKey(key);
     }
+    copyTimer.current = window.setTimeout(() => { setCopiedKey(null); setCopyFailedKey(null); }, 2500);
   };
 
   const handleCopyZoneFile = async () => {
@@ -65,13 +72,16 @@ export function DomainDNSCard({
       lines.push(`${dnsData.security.dkim.foundSelectors[0]}._domainkey.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dkim.record.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
     }
 
+    window.clearTimeout(copyTimer.current);
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopiedZone(true);
-      setTimeout(() => setCopiedZone(false), 2000);
+      setZoneCopyFailed(false);
     } catch {
-      // fallback
+      setCopiedZone(false);
+      setZoneCopyFailed(true);
     }
+    copyTimer.current = window.setTimeout(() => { setCopiedZone(false); setZoneCopyFailed(false); }, 2500);
   };
 
   const totalRecords = 
@@ -106,6 +116,36 @@ export function DomainDNSCard({
         { label: 'CAA', item: dnsData.security.caa },
       ]
     : [];
+
+  const securityDetail = (item: DnsSecurityItem): string => {
+    if (lang !== 'bn') return item.detail;
+    const value = item.detailValue || '';
+    switch (item.detailKey) {
+      case 'spf-missing': return 'TXT রেকর্ডে SPF রেকর্ড (v=spf1) পাওয়া যায়নি।';
+      case 'spf-duplicate': return `${value}টি SPF রেকর্ড পাওয়া গেছে — মাত্র একটি অনুমোদিত, গ্রহণকারী সার্ভার মেইল বাতিল করতে পারে।`;
+      case 'spf-multiple-all': return 'SPF-এ একাধিক "all" মেকানিজম আছে — রেকর্ডটি অবৈধ।';
+      case 'spf-all-not-last': return 'SPF "all" মেকানিজম শেষে নেই — বাকি অংশ উপেক্ষা করা হতে পারে।';
+      case 'spf-no-all': return 'SPF আছে, কিন্তু শেষে "all" মেকানিজম নেই।';
+      case 'spf-plus-all': return 'SPF +all দিয়ে শেষ হয়েছে — যেকোনো সার্ভার এই ডোমেইনের নামে মেইল পাঠাতে পারে।';
+      case 'spf-neutral-all': return 'SPF ?all (নিরপেক্ষ) দিয়ে শেষ হয়েছে — জাল মেইল বাতিলের নির্দেশ দেয় না।';
+      case 'spf-pass': return `SPF আছে, ${value} দিয়ে শেষ হয়েছে।`;
+      case 'dmarc-missing': return '_dmarc-এ DMARC রেকর্ড পাওয়া যায়নি।';
+      case 'dmarc-duplicate': return `${value}টি DMARC রেকর্ড পাওয়া গেছে — মাত্র একটি অনুমোদিত, সবগুলো উপেক্ষা করা হতে পারে।`;
+      case 'dmarc-no-policy': return 'DMARC আছে, কিন্তু p= নীতির ট্যাগ নেই।';
+      case 'dmarc-multiple-policy': return 'DMARC-এ একাধিক p= নীতির ট্যাগ আছে — রেকর্ডটি অবৈধ।';
+      case 'dmarc-invalid-policy': return `DMARC নীতি p=${value} বৈধ নয় (none, quarantine বা reject ব্যবহার করুন)।`;
+      case 'dmarc-none': return 'DMARC নীতি p=none (শুধু পর্যবেক্ষণ, কার্যকর নয়)।';
+      case 'dmarc-pass': return `DMARC আছে, নীতি p=${value}।`;
+      case 'dmarc-unknown': return 'DMARC খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা।';
+      case 'dkim-pass': return `সিলেক্টরে DKIM কী পাওয়া গেছে: ${value}।`;
+      case 'dkim-missing': return `সাধারণ সিলেক্টরে (${value}) DKIM কী পাওয়া যায়নি। কাস্টম সিলেক্টর থাকতে পারে।`;
+      case 'dkim-unknown': return 'DKIM খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা।';
+      case 'caa-restricted': return `CAA সার্টিফিকেট ইস্যু সীমাবদ্ধ করেছে: ${value}।`;
+      case 'caa-present': return 'CAA রেকর্ড আছে।';
+      case 'caa-missing': return 'CAA রেকর্ড নেই — যেকোনো সার্টিফিকেট অথরিটি এই ডোমেইনের জন্য ইস্যু করতে পারে।';
+      default: return item.detail;
+    }
+  };
 
   const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dnsData.domain)}&sz=64`;
 
@@ -163,7 +203,7 @@ export function DomainDNSCard({
             title={L('Copy formatted DNS records', 'সাজানো DNS রেকর্ড কপি করুন')}
           >
             {copiedZone ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
-            <span>{copiedZone ? L('Zone Copied!', 'জোন কপি হয়েছে!') : L('Copy DNS Zone', 'DNS জোন কপি')}</span>
+            <span>{zoneCopyFailed ? L('Copy failed', 'কপি ব্যর্থ') : copiedZone ? L('Zone Copied!', 'জোন কপি হয়েছে!') : L('Copy DNS Zone', 'DNS জোন কপি')}</span>
           </button>
 
           <a
@@ -179,10 +219,12 @@ export function DomainDNSCard({
       </div>
 
       {/* Record filter tabs */}
-      <div className="px-5 pt-3 border-b border-slate-100 bg-white flex items-center gap-1 overflow-x-auto no-scrollbar">
+      <div role="tablist" aria-label={L('DNS record types', 'DNS রেকর্ডের ধরন')} className="px-5 pt-3 border-b border-slate-100 bg-white flex items-center gap-1 overflow-x-auto no-scrollbar">
         {tabs.map((t) => (
           <button
             key={t.id}
+            role="tab"
+            aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id)}
             className={`px-3 py-2 text-xs font-medium rounded-t-lg transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
               activeTab === t.id
@@ -200,6 +242,7 @@ export function DomainDNSCard({
         ))}
       </div>
 
+      {copyFailedKey && <p role="alert" className="mx-5 mt-3 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2.5">{L('Copy failed — your browser blocked clipboard access.', 'কপি ব্যর্থ — ব্রাউজার ক্লিপবোর্ড অ্যাক্সেস আটকে দিয়েছে।')}</p>}
       {/* Records table/grid */}
       <div className="p-5 sm:p-6 space-y-4">
         {totalRecords === 0 ? (
@@ -439,6 +482,9 @@ export function DomainDNSCard({
               </div>
             )}
 
+            {(activeTab === 'SRV') && (dnsData.srv?.length || 0) === 0 && (
+              <p className="text-xs text-slate-500">{L('No SRV record at the domain apex. SRV records usually live under names such as _sip._tcp.example.com, so an empty apex result is normal.', 'ডোমেইনের মূল নামে SRV রেকর্ড নেই। SRV সাধারণত _sip._tcp.example.com-এর মতো নামে থাকে, তাই মূল নামে খালি ফল স্বাভাবিক।')}</p>
+            )}
             {/* CAA Records */}
             {(activeTab === 'all' || activeTab === 'CAA') && (dnsData.caa?.length || 0) > 0 && (
               <div className="space-y-1.5 pt-2">
@@ -470,21 +516,21 @@ export function DomainDNSCard({
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                       item.status === 'pass'
                         ? 'bg-emerald-100 text-emerald-800'
-                        : item.status === 'warn'
+                        : item.status === 'warn' || item.status === 'unknown'
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-rose-100 text-rose-800'
                     }`}>
-                      {item.status === 'pass' ? L('Pass', 'পাস') : item.status === 'warn' ? L('Warning', 'সতর্কতা') : L('Missing', 'নেই')}
+                      {item.status === 'pass' ? L('Pass', 'পাস') : item.status === 'warn' ? L('Warning', 'সতর্কতা') : item.status === 'unknown' ? L('Unknown', 'অজানা') : L('Missing', 'নেই')}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">{item.detail}</p>
+                  <p className="text-[11px] text-slate-500 mt-1">{securityDetail(item)}</p>
                   {item.record && (
                     <p className="text-[11px] font-mono text-slate-600 mt-1.5 break-all">{item.record}</p>
                   )}
                 </div>
               ))}
             </div>
-            <p className="text-[11px] text-slate-400 mt-2">{dnsData.security!.dnssecNote}</p>
+            <p className="text-[11px] text-slate-400 mt-2">{L(dnsData.security!.dnssecNote, 'DNSSEC ডেলিগেশন অবস্থার জন্য WHOIS / RDAP কার্ড দেখুন।')}</p>
           </div>
         )}
       </div>

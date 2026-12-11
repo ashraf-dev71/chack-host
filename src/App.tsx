@@ -14,7 +14,7 @@ import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
 import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
-import { parseSearchHistory, parseShareQuery } from './services/proLogic';
+import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
@@ -55,7 +55,7 @@ export default function App() {
     googleLatency: null,
     status: 'idle',
   });
-  const [deviceInfo, setDeviceInfo] = useState<ClientDeviceInfo>(getClientDeviceInfo());
+  const [deviceInfo, setDeviceInfo] = useState<ClientDeviceInfo>(() => getClientDeviceInfo());
   
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRetestingLatency, setIsRetestingLatency] = useState<boolean>(false);
@@ -65,6 +65,9 @@ export default function App() {
   const [isRawJsonOpen, setIsRawJsonOpen] = useState<boolean>(false);
   const [propagationSummary, setPropagationSummary] = useState<string>('');
   const requestSeq = useRef(0);
+  const myIPRef = useRef<IPDetails | null>(null);
+  const lastAttemptedQueryRef = useRef<string>('');
+  const [lastFailedQuery, setLastFailedQuery] = useState<string>('');
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     try {
       const saved = localStorage.getItem('checkhost_theme');
@@ -150,22 +153,22 @@ export default function App() {
         measureLatencies(),
       ]);
 
+      if (traceData.status === 'fulfilled' && traceData.value) {
+        setCloudflareTrace(traceData.value);
+      }
+      if (latencyData.status === 'fulfilled') {
+        setLatencyResult(latencyData.value);
+      }
       if (ipData.status === 'fulfilled') {
+        myIPRef.current = ipData.value;
         setMyIPDetails(ipData.value);
         if (!preserveCurrent && seq === requestSeq.current) {
           setCurrentDetails(ipData.value);
           setActiveQuery('');
+          setLastFailedQuery('');
         }
       } else if (!preserveCurrent && seq === requestSeq.current) {
         throw new Error(ipData.reason?.message || 'Failed to detect IP address');
-      }
-
-      if (traceData.status === 'fulfilled' && traceData.value) {
-        setCloudflareTrace(traceData.value);
-      }
-
-      if (latencyData.status === 'fulfilled') {
-        setLatencyResult(latencyData.value);
       }
 
       setDeviceInfo(getClientDeviceInfo());
@@ -182,8 +185,19 @@ export default function App() {
     const sharedQuery = parseShareQuery(window.location.search);
     if (sharedQuery) {
       // Shared link (?q=host): look that host up, load my-IP data in background.
-      loadInitialData(true);
-      handleSearch(sharedQuery);
+      // If the shared lookup fails, fall back to my-IP cards instead of a blank page.
+      const myLoad = loadInitialData(true);
+      void (async () => {
+        const ok = await handleSearch(sharedQuery);
+        if (!ok) {
+          await myLoad;
+          if (myIPRef.current && !lastAttemptedQueryRef.current) return;
+          if (myIPRef.current && sanitizeInput(lastAttemptedQueryRef.current).clean === sanitizeInput(sharedQuery).clean) {
+            setCurrentDetails(myIPRef.current);
+            setActiveQuery('');
+          }
+        }
+      })();
     } else {
       loadInitialData();
     }
@@ -191,42 +205,57 @@ export default function App() {
   }, [loadInitialData]);
 
   // Search target IP or Domain
-  const handleSearch = async (query: string) => {
-    if (!query.trim()) return;
+  const handleSearch = async (query: string): Promise<boolean> => {
+    if (!query.trim()) return false;
     const seq = ++requestSeq.current;
+    lastAttemptedQueryRef.current = query.trim();
     setIsLoading(true);
     setError(null);
     setPropagationSummary('');
 
     try {
       const details = await fetchIPDetails(query.trim());
-      if (seq !== requestSeq.current) return; // a newer search/reset won
+      if (seq !== requestSeq.current) return false; // a newer search/reset won
+      // Store only the canonical host/IP — never a pasted URL path, query
+      // string or credentials — in history and the shareable ?q= link.
+      const canonical = details.queriedDomain || sanitizeInput(query).clean || details.ip;
       setCurrentDetails(details);
-      setActiveQuery(query.trim());
+      setActiveQuery(canonical);
+      setLastFailedQuery('');
       try {
         const url = new URL(window.location.href);
-        url.searchParams.set('q', query.trim());
+        url.searchParams.set('q', canonical);
         window.history.replaceState(null, '', url.toString());
       } catch {
         // ignore
       }
       addToHistory(
-        query.trim(),
+        canonical,
         details.ip,
         `${details.city}, ${details.countryCode || details.country}`
       );
+      return true;
     } catch (err: any) {
       if (seq === requestSeq.current) {
+        setLastFailedQuery(query.trim());
         setError(err?.message || `Failed to lookup "${query}". Please verify the IP or domain name.`);
       }
+      return false;
     } finally {
       if (seq === requestSeq.current) setIsLoading(false);
     }
   };
 
+  const handleSearchAndScroll = (query: string) => {
+    void handleSearch(query);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Reset back to user's detected IP
   const handleResetMyIP = () => {
     requestSeq.current++;
+    lastAttemptedQueryRef.current = '';
+    setLastFailedQuery('');
     setIsLoading(false);
     setPropagationSummary('');
     try {
@@ -289,17 +318,18 @@ export default function App() {
 
         {/* Error Alert if any */}
         {error && (
-          <div className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3.5 text-rose-800 shadow-xs">
+          <div role="alert" className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3.5 text-rose-800 shadow-xs">
             <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-rose-600" />
             <div className="flex-1">
-              <h4 className="text-sm font-bold text-rose-900">{pick(lang, 'Lookup Error', 'খোঁজার ত্রুটি')}</h4>
+              <h2 className="text-sm font-bold text-rose-900">{pick(lang, 'Lookup Error', 'খোঁজার ত্রুটি')}</h2>
               <p className="text-xs sm:text-sm mt-0.5 text-rose-700">{error}</p>
             </div>
             <button
               onClick={() => {
                 setError(null);
-                if (activeQuery) handleSearch(activeQuery);
-                else loadInitialData();
+                if (lastFailedQuery) void handleSearch(lastFailedQuery);
+                else if (activeQuery) void handleSearch(activeQuery);
+                else void loadInitialData();
               }}
               className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-xs font-semibold text-rose-800 transition-colors cursor-pointer"
             >
@@ -347,7 +377,7 @@ export default function App() {
                 lang={lang}
                 dnsData={currentDetails.dnsData}
                 primaryIP={currentDetails.ip}
-                onSelectIP={(ip) => handleSearch(ip)}
+                onSelectIP={handleSearchAndScroll}
               />
               </ErrorBoundary>
             )}
@@ -394,14 +424,14 @@ export default function App() {
                 <SubdomainCard
                   domain={currentDetails.queriedDomain}
                   lang={lang}
-                  onSelect={handleSearch}
+                  onSelect={handleSearchAndScroll}
                 />
                 </ErrorBoundary>
               </>
             )}
 
             <ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary>
-            <ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearch} /></ErrorBoundary>
+            <ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary>
 
             {/* Interactive Leaflet Map */}
             <ErrorBoundary lang={lang} label="map">

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { 
   Laptop, 
   Monitor, 
@@ -17,6 +18,17 @@ interface DeviceDiagnosticsCardProps {
 
 export function DeviceDiagnosticsCard({ deviceInfo, lang = 'en' }: DeviceDiagnosticsCardProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
+  const [online, setOnline] = useState(deviceInfo.online);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
   const items = [
     {
       icon: Laptop,
@@ -68,7 +80,7 @@ export function DeviceDiagnosticsCard({ deviceInfo, lang = 'en' }: DeviceDiagnos
 
         <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>{deviceInfo.online ? L('Online', 'অনলাইন') : L('Offline', 'অফলাইন')}</span>
+          <span>{online ? L('Online', 'অনলাইন') : L('Offline', 'অফলাইন')}</span>
         </div>
       </div>
 

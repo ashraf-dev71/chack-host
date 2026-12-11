@@ -14,6 +14,7 @@ interface RawJsonModalProps {
 export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: RawJsonModalProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -44,9 +45,12 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
     try {
       await navigator.clipboard.writeText(jsonString);
       setCopied(true);
+      setCopyFailed(false);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // fallback
+      setCopied(false);
+      setCopyFailed(true);
+      setTimeout(() => setCopyFailed(false), 2500);
     }
   };
 
@@ -96,7 +100,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
               title={L('Copy JSON to clipboard', 'JSON ক্লিপবোর্ডে কপি করুন')}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
-              <span>{copied ? L('Copied!', 'কপি হয়েছে!') : L('Copy', 'কপি')}</span>
+              <span>{copyFailed ? L('Copy failed', 'কপি ব্যর্থ') : copied ? L('Copied!', 'কপি হয়েছে!') : L('Copy', 'কপি')}</span>
             </button>
 
             <button

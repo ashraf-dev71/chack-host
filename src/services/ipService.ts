@@ -1,6 +1,6 @@
 import { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData } from '../types';
 import { fetchDnsSecurity, fetchWithTimeout, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService';
-import { sanitizeInput } from './proLogic';
+import { isValidIpv6, parseUserAgent, sanitizeInput } from './proLogic';
 
 export { sanitizeInput, isValidIpv6 } from './proLogic';
 
@@ -50,6 +50,17 @@ const CLOUDFLARE_COLO_MAP: Record<string, string> = {
   DOH: 'Doha, Qatar',
 };
 
+const asString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+const asNumberInRange = (value: unknown, min: number, max: number): number => {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= min && n <= max ? n : 0;
+};
+const isIpv4 = (value: string) =>
+  /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(value);
+const isIpAddress = (value: unknown): value is string =>
+  typeof value === 'string' && (isIpv4(value.trim()) || isValidIpv6(value.trim().toLowerCase()));
+
 /**
  * Fetch Cloudflare trace directly from edge
  */
@@ -62,18 +73,12 @@ export async function fetchCloudflareTrace(): Promise<CloudflareTrace | null> {
 
   for (const url of endpoints) {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 4000);
-
-      const res = await fetch(url, {
-        signal: controller.signal,
-        cache: 'no-store',
-      });
-      clearTimeout(timeout);
-
+      const res = await fetchWithTimeout(url, 4000, { cache: 'no-store' });
       if (res.ok) {
         const text = await res.text();
-        return parseCloudflareTraceText(text);
+        const trace = parseCloudflareTraceText(text);
+        // A garbage 200 (captive portal / proxy page) must not stop fallback.
+        if (trace.ip && (trace.colo || trace.fl || trace.h)) return trace;
       }
     } catch {
       // try next endpoint
@@ -125,13 +130,7 @@ function parseCloudflareTraceText(text: string): CloudflareTrace {
 export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: string; allIPs: string[] }> {
   // Provider 1: Google DNS over HTTPS
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
-
-    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=A`, {
-      signal: controller.signal,
-    });
-    clearTimeout(timeout);
+    const res = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=A`, 4500);
 
     if (res.ok) {
       const data = await res.json();
@@ -141,7 +140,7 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
 
       if (data.Answer && Array.isArray(data.Answer)) {
         // type 1 = A record (IPv4)
-        const aRecords = data.Answer.filter((ans: any) => ans.type === 1).map((ans: any) => ans.data);
+        const aRecords = data.Answer.filter((ans: any) => ans?.type === 1 && isIpv4(String(ans?.data || ''))).map((ans: any) => String(ans.data));
         if (aRecords.length > 0) {
           return { primaryIP: aRecords[0], allIPs: aRecords };
         }
@@ -152,7 +151,7 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
       if (resV6.ok) {
         const dataV6 = await resV6.json();
         if (dataV6.Answer && Array.isArray(dataV6.Answer)) {
-          const aaaaRecords = dataV6.Answer.filter((ans: any) => ans.type === 28).map((ans: any) => ans.data);
+          const aaaaRecords = dataV6.Answer.filter((ans: any) => ans?.type === 28 && isValidIpv6(String(ans?.data || '').toLowerCase())).map((ans: any) => String(ans.data));
           if (aaaaRecords.length > 0) {
             return { primaryIP: aaaaRecords[0], allIPs: aaaaRecords };
           }
@@ -167,14 +166,9 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
 
   // Provider 2: Cloudflare DNS over HTTPS
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4500);
-
-    const res = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=A`, {
+    const res = await fetchWithTimeout(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=A`, 4500, {
       headers: { accept: 'application/dns-json' },
-      signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     if (res.ok) {
       const data = await res.json();
@@ -183,7 +177,7 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
       }
 
       if (data.Answer && Array.isArray(data.Answer)) {
-        const aRecords = data.Answer.filter((ans: any) => ans.type === 1).map((ans: any) => ans.data);
+        const aRecords = data.Answer.filter((ans: any) => ans?.type === 1 && isIpv4(String(ans?.data || ''))).map((ans: any) => String(ans.data));
         if (aRecords.length > 0) {
           return { primaryIP: aRecords[0], allIPs: aRecords };
         }
@@ -218,12 +212,7 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
 
   const results = await Promise.allSettled(
     types.map(async (t) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${t}`, {
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+      const res = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${t}`, 4000);
       if (!res.ok) return { type: t, answers: [] };
       const data = await res.json();
       return { type: t, answers: Array.isArray(data.Answer) ? data.Answer : [] };
@@ -233,25 +222,25 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
   results.forEach((r) => {
     if (r.status === 'fulfilled') {
       const { type, answers } = r.value;
-      if (type === 'A') dns.a = answers.filter((a: any) => a.type === 1).map((a: any) => a.data);
-      if (type === 'AAAA') dns.aaaa = answers.filter((a: any) => a.type === 28).map((a: any) => a.data);
+      if (type === 'A') dns.a = answers.filter((a: any) => a?.type === 1 && typeof a?.data === 'string').map((a: any) => a.data);
+      if (type === 'AAAA') dns.aaaa = answers.filter((a: any) => a?.type === 28 && typeof a?.data === 'string').map((a: any) => a.data);
       if (type === 'MX') {
         dns.mx = answers
-          .filter((a: any) => a.type === 15)
+          .filter((a: any) => a?.type === 15 && typeof a?.data === 'string')
           .map((a: any) => {
-            const parts = (a.data || '').trim().split(/\s+/);
+            const parts = String(a.data || '').trim().split(/\s+/);
             if (parts.length > 1 && !isNaN(Number(parts[0]))) {
               return { priority: Number(parts[0]), host: parts.slice(1).join(' ') };
             }
-            return { host: a.data };
+            return { host: String(a.data || '') };
           });
       }
-      if (type === 'NS') dns.ns = answers.filter((a: any) => a.type === 2).map((a: any) => a.data);
-      if (type === 'TXT') dns.txt = answers.filter((a: any) => a.type === 16).map((a: any) => String(a.data || '').replace(/"\s+"/g, '').replace(/^"|"$/g, ''));
-      if (type === 'CNAME') dns.cname = answers.filter((a: any) => a.type === 5).map((a: any) => a.data);
-      if (type === 'SOA') dns.soa = answers.filter((a: any) => a.type === 6).map((a: any) => parseSoaRecord(a.data));
-      if (type === 'SRV') dns.srv = answers.filter((a: any) => a.type === 33).map((a: any) => parseSrvRecord(a.data));
-      if (type === 'CAA') dns.caa = answers.filter((a: any) => a.type === 257).map((a: any) => parseCaaRecord(a.data));
+      if (type === 'NS') dns.ns = answers.filter((a: any) => a?.type === 2 && typeof a?.data === 'string').map((a: any) => a.data);
+      if (type === 'TXT') dns.txt = answers.filter((a: any) => a?.type === 16).map((a: any) => String(a?.data || '').replace(/"\s+"/g, '').replace(/^"|"$/g, ''));
+      if (type === 'CNAME') dns.cname = answers.filter((a: any) => a?.type === 5 && typeof a?.data === 'string').map((a: any) => a.data);
+      if (type === 'SOA') dns.soa = answers.filter((a: any) => a?.type === 6).map((a: any) => parseSoaRecord(String(a?.data || '')));
+      if (type === 'SRV') dns.srv = answers.filter((a: any) => a?.type === 33).map((a: any) => parseSrvRecord(String(a?.data || '')));
+      if (type === 'CAA') dns.caa = answers.filter((a: any) => a?.type === 257).map((a: any) => parseCaaRecord(String(a?.data || '')));
     }
   });
 
@@ -360,14 +349,15 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
 
     if (isDomain) {
       queriedDomain = clean;
-      // Start fetching full DNS records & HTTP probe in background while resolving IP
-      dnsDataPromise = fetchDomainDNSData(clean);
-      httpProbePromise = probeHostHttp(clean);
-
-      // Resolve domain to IP
+      // Resolve first: on NXDOMAIN there is no orphaned DNS/probe work and
+      // no unhandled rejection from promises nobody awaits.
       const resolved = await resolveDomainToIP(clean);
       targetIP = resolved.primaryIP;
       resolvedIPs = resolved.allIPs;
+      dnsDataPromise = fetchDomainDNSData(clean);
+      httpProbePromise = probeHostHttp(clean);
+      dnsDataPromise.catch(() => {});
+      httpProbePromise.catch(() => {});
     } else if (isIP) {
       targetIP = clean;
     } else {
@@ -392,74 +382,70 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
     reverseHostname = (await resolveReverseDNS(targetIP)) || undefined;
   }
 
-  // Try ipwho.is first
+  // Try ipwho.is first. Any failure (timeout/abort/network/malformed or an
+  // explicit provider error) falls through to the next provider; browser
+  // abort/network messages differ too much to pattern-match safely.
   try {
     const url = targetIP ? `https://ipwho.is/${encodeURIComponent(targetIP)}` : 'https://ipwho.is/';
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
-
+    const res = await fetchWithTimeout(url, 6000);
     if (res.ok) {
       const data = await res.json();
-      if (data.success !== false && typeof data.ip === 'string' && data.ip) {
-        return {
-          ip: data.ip,
-          type: data.type || (data.ip.includes(':') ? 'IPv6' : 'IPv4'),
-          hostname: queriedDomain || reverseHostname || data.connection?.domain,
-          queriedDomain,
-          resolvedIPs,
-          dnsData,
-          city: data.city || 'Unknown',
-          region: data.region || 'Unknown',
-          regionCode: data.region_code,
-          country: data.country || 'Unknown',
-          countryCode: data.country_code || '',
-          countryFlag: data.flag?.emoji || getFlagEmoji(data.country_code),
-          countryFlagSvg: data.flag?.img,
-          continent: data.continent || 'Unknown',
-          continentCode: data.continent_code,
-          postal: data.postal,
-          latitude: Number(data.latitude) || 0,
-          longitude: Number(data.longitude) || 0,
-          timezone: {
-            id: data.timezone?.id || 'UTC',
-            abbr: data.timezone?.abbr,
-            offset: data.timezone?.offset,
-            utc: data.timezone?.utc,
-            currentTime: data.timezone?.current_time,
-          },
-          callingCode: data.calling_code,
-          capital: data.capital,
-          currency: data.currency ? {
-            code: data.currency.code || '',
-            name: data.currency.name || '',
-            symbol: data.currency.symbol || '',
-          } : undefined,
-          connection: {
-            asn: data.connection?.asn,
-            org: data.connection?.org,
-            isp: data.connection?.isp,
-            domain: queriedDomain || data.connection?.domain,
-          },
-          security: {
-            isProxy: data.security?.proxy,
-            isVpn: data.security?.vpn,
-            isTor: data.security?.tor,
-            isHosting: data.security?.hosting,
-          },
-          source: queriedDomain ? `DNS + ipwho.is` : 'ipwho.is',
-          fetchedAt: new Date().toISOString(),
-        };
-      } else if (data.message && targetIP) {
-        throw new Error(data.message);
+      if (data && typeof data === 'object' && data.success !== false && isIpAddress(data.ip)) {
+        const ip = data.ip.trim();
+        if (!targetIP || ip.toLowerCase() === targetIP.toLowerCase()) {
+          return {
+            ip,
+            type: ip.includes(':') ? 'IPv6' : 'IPv4',
+            hostname: queriedDomain || reverseHostname || asString(data.connection?.domain),
+            queriedDomain,
+            resolvedIPs,
+            dnsData,
+            city: asString(data.city) || 'Unknown',
+            region: asString(data.region) || 'Unknown',
+            regionCode: asString(data.region_code),
+            country: asString(data.country) || 'Unknown',
+            countryCode: asString(data.country_code) || '',
+            countryFlag: asString(data.flag?.emoji) || getFlagEmoji(asString(data.country_code)),
+            countryFlagSvg: asString(data.flag?.img),
+            continent: asString(data.continent) || 'Unknown',
+            continentCode: asString(data.continent_code),
+            postal: asString(data.postal),
+            latitude: asNumberInRange(data.latitude, -90, 90),
+            longitude: asNumberInRange(data.longitude, -180, 180),
+            timezone: {
+              id: asString(data.timezone?.id) || 'UTC',
+              abbr: asString(data.timezone?.abbr),
+              offset: typeof data.timezone?.offset === 'number' || typeof data.timezone?.offset === 'string' ? data.timezone.offset : undefined,
+              utc: asString(data.timezone?.utc),
+              currentTime: asString(data.timezone?.current_time),
+            },
+            callingCode: asString(data.calling_code),
+            capital: asString(data.capital),
+            currency: data.currency && typeof data.currency === 'object' ? {
+              code: asString(data.currency.code) || '',
+              name: asString(data.currency.name) || '',
+              symbol: asString(data.currency.symbol) || '',
+            } : undefined,
+            connection: {
+              asn: typeof data.connection?.asn === 'number' || typeof data.connection?.asn === 'string' ? data.connection.asn : undefined,
+              org: asString(data.connection?.org),
+              isp: asString(data.connection?.isp),
+              domain: queriedDomain || asString(data.connection?.domain),
+            },
+            security: {
+              isProxy: typeof data.security?.proxy === 'boolean' ? data.security.proxy : undefined,
+              isVpn: typeof data.security?.vpn === 'boolean' ? data.security.vpn : undefined,
+              isTor: typeof data.security?.tor === 'boolean' ? data.security.tor : undefined,
+              isHosting: typeof data.security?.hosting === 'boolean' ? data.security.hosting : undefined,
+            },
+            source: queriedDomain ? `DNS + ipwho.is` : 'ipwho.is',
+            fetchedAt: new Date().toISOString(),
+          };
+        }
       }
     }
-  } catch (err: any) {
-    if (err?.message && !err.message.includes('fetch') && !err.message.includes('Abort')) {
-      throw err;
-    }
+  } catch {
+    // fall through to freeipapi
   }
 
   // Fallback 1: freeipapi.com
@@ -467,37 +453,36 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
     const url = targetIP
       ? `https://freeipapi.com/api/json/${encodeURIComponent(targetIP)}`
       : 'https://freeipapi.com/api/json';
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
+    const res = await fetchWithTimeout(url, 6000);
 
     if (res.ok) {
       const data = await res.json();
+      if (!data || typeof data !== 'object' || !isIpAddress(data.ipAddress)) {
+        throw new Error('malformed fallback response');
+      }
+      const ip = data.ipAddress.trim();
       // Never present the visitor's own IP as the searched target.
-      if (targetIP && data.ipAddress && data.ipAddress.toLowerCase() !== targetIP.toLowerCase()) {
+      if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) {
         throw new Error('fallback returned a different IP');
       }
-      if (!data.ipAddress && !targetIP) throw new Error('no IP in fallback response');
       return {
-        ip: data.ipAddress || targetIP,
-        type: data.ipVersion === 6 ? 'IPv6' : 'IPv4',
+        ip,
+        type: ip.includes(':') ? 'IPv6' : 'IPv4',
         hostname: queriedDomain || reverseHostname,
         queriedDomain,
         resolvedIPs,
         dnsData,
-        city: data.cityName || 'Unknown',
-        region: data.regionName || 'Unknown',
-        country: data.countryName || 'Unknown',
-        countryCode: data.countryCode || '',
-        countryFlag: getFlagEmoji(data.countryCode),
-        continent: data.continent || 'Unknown',
-        postal: data.zipCode,
-        latitude: Number(data.latitude) || 0,
-        longitude: Number(data.longitude) || 0,
+        city: asString(data.cityName) || 'Unknown',
+        region: asString(data.regionName) || 'Unknown',
+        country: asString(data.countryName) || 'Unknown',
+        countryCode: asString(data.countryCode) || '',
+        countryFlag: getFlagEmoji(asString(data.countryCode)),
+        continent: asString(data.continent) || 'Unknown',
+        postal: asString(data.zipCode),
+        latitude: asNumberInRange(data.latitude, -90, 90),
+        longitude: asNumberInRange(data.longitude, -180, 180),
         timezone: {
-          id: data.timeZone || 'UTC',
+          id: asString(data.timeZone) || 'UTC',
         },
         connection: {
           isp: 'Standard ISP',
@@ -517,9 +502,10 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
     const res = await fetchWithTimeout('https://api64.ipify.org?format=json', 5000);
     if (res.ok) {
       const data = await res.json();
+      if (!data || typeof data !== 'object' || !isIpAddress(data.ip)) throw new Error('malformed ipify response');
       return {
-        ip: data.ip,
-        type: String(data.ip).includes(':') ? 'IPv6' : 'IPv4',
+        ip: data.ip.trim(),
+        type: data.ip.includes(':') ? 'IPv6' : 'IPv4',
         hostname: queriedDomain || reverseHostname,
         queriedDomain,
         resolvedIPs,
@@ -608,36 +594,7 @@ export function getClientDeviceInfo(): ClientDeviceInfo {
   const nav = typeof navigator !== 'undefined' ? navigator : ({} as any);
   const ua = nav.userAgent || '';
 
-  // Browser detection
-  let browser = 'Unknown Browser';
-  if (ua.includes('Firefox/')) {
-    browser = 'Mozilla Firefox ' + (ua.split('Firefox/')[1]?.split(' ')[0] || '');
-  } else if (ua.includes('Edg/')) {
-    browser = 'Microsoft Edge ' + (ua.split('Edg/')[1]?.split(' ')[0] || '');
-  } else if (ua.includes('Chrome/')) {
-    browser = 'Google Chrome ' + (ua.split('Chrome/')[1]?.split(' ')[0] || '');
-  } else if (ua.includes('Safari/') && !ua.includes('Chrome')) {
-    browser = 'Apple Safari ' + (ua.split('Version/')[1]?.split(' ')[0] || '');
-  } else if (ua.includes('Opera/') || ua.includes('OPR/')) {
-    browser = 'Opera';
-  }
-
-  // OS detection
-  let os = 'Unknown OS';
-  if (ua.includes('Windows NT 10.0')) os = 'Windows 10/11';
-  else if (ua.includes('Windows NT 6.3')) os = 'Windows 8.1';
-  else if (ua.includes('Windows NT 6.1')) os = 'Windows 7';
-  else if (ua.includes('Mac OS X')) {
-    const match = ua.match(/Mac OS X (\d+[._]\d+[._]?\d*)/);
-    os = match ? `macOS ${match[1].replace(/_/g, '.')}` : 'macOS';
-  } else if (ua.includes('Android')) {
-    const match = ua.match(/Android\s([0-9.]*)/);
-    os = match ? `Android ${match[1]}` : 'Android';
-  } else if (ua.includes('iPhone') || ua.includes('iPad')) {
-    os = 'Apple iOS';
-  } else if (ua.includes('Linux')) {
-    os = 'Linux';
-  }
+  const { browser, os } = parseUserAgent(ua);
 
   const screenResolution = typeof window !== 'undefined'
     ? `${window.screen.width} × ${window.screen.height} (${window.devicePixelRatio}x)`

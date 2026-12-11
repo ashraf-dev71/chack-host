@@ -268,7 +268,7 @@ check('sanitizeInput validation', () => {
     { clean: 'google.com', isIP: false, isDomain: true });
   assert.deepEqual(sanitizeInput('google.com:443'),
     { clean: 'google.com', isIP: false, isDomain: true });
-  assert.deepEqual(sanitizeInput('user:pass@example.com'),
+  assert.deepEqual(sanitizeInput('https://user:pass@example.com/path'),
     { clean: 'example.com', isIP: false, isDomain: true });
   assert.deepEqual(sanitizeInput('[2001:db8::1]:443'),
     { clean: '2001:db8::1', isIP: true, isDomain: false });
@@ -295,3 +295,109 @@ check('share query hardening', () => {
 });
 
 console.log(`\nAll ${pass} tests passed (with v2.1 regressions)`);
+
+/* ---------- v2.1.1 follow-up audit regressions ---------- */
+import { normalizeIpAddress, parseUserAgent } from '../src/services/proLogic.ts';
+
+check('SSL no-SAN fallback, crt.sh timezone dates, daysUntil truncation', () => {
+  const noSan = selectSslCert([
+    { issuer: { name: 'No SAN CA' }, not_before: '2026-11-01T00:00:00Z', not_after: '2027-11-01T00:00:00Z' },
+  ], 'a.com', NOW);
+  assert.equal(noSan.issuer, 'No SAN CA');
+  const coveringWins = selectSslCert([
+    { issuer: { name: 'No SAN CA' }, not_before: '2026-11-01T00:00:00Z', not_after: '2028-11-01T00:00:00Z' },
+    { dns_names: ['a.com'], issuer: { name: 'Covering CA' }, not_before: '2026-11-01T00:00:00Z', not_after: '2027-11-01T00:00:00Z' },
+  ], 'a.com', NOW);
+  assert.equal(coveringWins.issuer, 'Covering CA');
+  const crt = selectCrtShCert([
+    { issuer_name: 'Offset CA', name_value: 'a.com', not_before: '2026-01-01T00:00:00+00:00', not_after: '2027-01-01T00:00:00+00:00' },
+  ], 'a.com', NOW);
+  assert.equal(crt.issuer, 'Offset CA');
+  assert.equal(daysUntil('2026-12-12T12:00:00Z', NOW), 0);
+  assert.equal(daysUntil('2026-12-11T12:00:00Z', NOW), 0);
+});
+
+check('RDAP malformed payloads do not crash or leak objects', () => {
+  const domain = parseRdapDomain({
+    ldhName: 123, handle: { bad: true }, status: ['active', 42, null],
+    nameservers: [{ ldhName: 'NS1.EXAMPLE.COM' }, { ldhName: 9 }, null],
+    entities: [{ roles: 'registrar', handle: 292 }],
+  }, 'example.com', NOW);
+  assert.equal(domain.name, 'example.com');
+  assert.equal(domain.handle, undefined);
+  assert.deepEqual(domain.status, ['active']);
+  assert.deepEqual(domain.nameservers, ['ns1.example.com']);
+  const ip = parseRdapIp({
+    name: {}, handle: 1, country: [], startAddress: '8.8.8.0', endAddress: 8,
+    status: ['active', {}], entities: [{ roles: ['registrant'], handle: {} }],
+  }, '8.8.8.8');
+  assert.equal(ip.name, undefined);
+  assert.equal(ip.networkRange, undefined);
+  assert.deepEqual(ip.status, ['active']);
+});
+
+check('invalid/duplicate SPF and DMARC cannot earn full email marks', () => {
+  assert.equal(parseDmarc(['v=DMARC1; p=banana']).status, 'warn');
+  assert.equal(parseDmarc(['v=DMARC1; p=reject; p=none']).status, 'warn');
+  assert.equal(parseSpf(['v=spf1 -all +all']).status, 'warn');
+  assert.equal(parseSpf(['v=spf1 -all include:example.com']).status, 'warn');
+  const score = emailScore({
+    mxCount: 1,
+    spfRecord: 'v=spf1 -all | v=spf1 +all',
+    dmarcRecord: 'v=DMARC1; p=reject | v=DMARC1; p=none',
+    dkimFound: true,
+    ptrOk: true,
+  });
+  assert.ok(score.score < 100, `score was ${score.score}`);
+  const bn = emailScore({ mxCount: 0, dkimFound: false, ptrOk: false, lang: 'bn' });
+  assert.match(bn.items[0].label, /রেকর্ড/);
+  assert.match(bn.items[0].fix, /যোগ করুন/);
+});
+
+check('propagation tie and IPv6/TXT normalisation', () => {
+  const tie = propagationSummary([
+    { resolver: 'A', answers: ['1.1.1.1'] },
+    { resolver: 'B', answers: ['1.1.1.1'] },
+    { resolver: 'C', answers: ['8.8.8.8'] },
+    { resolver: 'D', answers: ['8.8.8.8'] },
+  ]);
+  assert.equal(tie.percent, 50);
+  assert.equal(tie.tied, true);
+  assert.deepEqual(tie.matches, [false, false, false, false]);
+  const v6 = propagationSummary([
+    { resolver: 'A', answers: ['2001:0db8:0000:0000:0000:0000:0000:0001'] },
+    { resolver: 'B', answers: ['2001:db8::1'] },
+  ]);
+  assert.equal(v6.percent, 100);
+  const txt = propagationSummary([
+    { resolver: 'A', answers: ['"Token=AbC"'] },
+    { resolver: 'B', answers: ['Token=abc'] },
+  ]);
+  assert.equal(txt.percent, 50);
+  assert.equal(normalizeIpAddress('::ffff:192.168.1.1'), '192.168.1.1');
+  assert.equal(isPrivateIpAddress('::ffff:192.168.1.1'), true);
+  assert.equal(isPrivateIpAddress('::ffff:c0a8:0101'), true);
+});
+
+check('input hardening: IDN, email, spaces, bad port, bulk zero', () => {
+  assert.equal(sanitizeInput('münchen.de').clean, 'xn--mnchen-3ya.de');
+  assert.equal(sanitizeInput('münchen.de').isDomain, true);
+  assert.equal(sanitizeInput('user@example.com').isDomain, false);
+  assert.equal(sanitizeInput('https://user:pass@example.com/path').clean, 'example.com');
+  assert.equal(sanitizeInput('goo gle.com').isDomain, false);
+  assert.equal(sanitizeInput('example.com:99999').isDomain, false);
+  assert.deepEqual(parseBulkInput('a.com', 0), []);
+  assert.deepEqual(extractSubdomains([`${'a'.repeat(64)}.example.com`], 'example.com'), []);
+});
+
+check('user-agent order: iOS, Opera, Samsung', () => {
+  const ios = parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 Version/17.2 Mobile/15E148 Safari/604.1');
+  assert.match(ios.os, /iOS 17\.2/);
+  const opera = parseUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 OPR/106.0');
+  assert.match(opera.browser, /^Opera/);
+  const samsung = parseUserAgent('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SamsungBrowser/25.0 Chrome/121.0 Mobile Safari/537.36');
+  assert.match(samsung.browser, /^Samsung Internet/);
+  assert.match(samsung.os, /^Android 14/);
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions)`);

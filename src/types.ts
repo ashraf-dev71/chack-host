@@ -146,12 +146,14 @@ export interface CaaRecord {
   raw: string;
 }
 
-export type SecurityStatus = 'pass' | 'warn' | 'missing';
+export type SecurityStatus = 'pass' | 'warn' | 'missing' | 'unknown';
 
 export interface DnsSecurityItem {
   status: SecurityStatus;
   record?: string;
   detail: string;
+  detailKey?: string;
+  detailValue?: string;
 }
 
 export interface DnsSecurityData {
