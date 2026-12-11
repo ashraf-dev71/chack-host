@@ -1,0 +1,180 @@
+// Logic tests for the pro-upgrade parsers. Run: node tests/pro.test.mjs
+import assert from 'node:assert';
+import {
+  daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
+  parseSoaRecord, parseSrvRecord, parseCaaRecord,
+  parseSpf, parseDmarc, parseDkimRecord, parseShareQuery, buildShareUrl,
+} from '../src/services/proLogic.ts';
+
+let pass = 0;
+const check = (name, fn) => { fn(); pass++; console.log('ok -', name); };
+const NOW = new Date('2026-12-12T00:00:00Z');
+
+check('daysUntil future/past/invalid', () => {
+  assert.equal(daysUntil('2026-12-22T00:00:00Z', NOW), 10);
+  assert.equal(daysUntil('2026-12-02T00:00:00Z', NOW), -10);
+  assert.equal(daysUntil('not-a-date', NOW), null);
+});
+
+check('parseRdapDomain extracts registrar/dates/ns/dnssec', () => {
+  const info = parseRdapDomain({
+    ldhName: 'GOOGLE.COM', handle: '2138514_DOMAIN_COM-VRSN',
+    status: ['client transfer prohibited'],
+    events: [
+      { eventAction: 'registration', eventDate: '1997-09-15T04:00:00Z' },
+      { eventAction: 'expiration', eventDate: '2028-09-14T04:00:00Z' },
+      { eventAction: 'last changed', eventDate: '2019-09-09T15:39:04Z' },
+    ],
+    nameservers: [{ ldhName: 'NS1.GOOGLE.COM' }, { ldhName: 'NS2.GOOGLE.COM' }],
+    secureDNS: { delegationSigned: false },
+    entities: [{ roles: ['registrar'], handle: '292', vcardArray: ['vcard', [['fn', {}, 'text', 'MarkMonitor Inc.']]] }],
+  }, 'google.com', NOW);
+  assert.equal(info.registrar, 'MarkMonitor Inc.');
+  assert.equal(info.name, 'google.com');
+  assert.deepEqual(info.nameservers, ['ns1.google.com', 'ns2.google.com']);
+  assert.equal(info.dnssec, false);
+  assert.ok(info.daysToExpiry > 600);
+});
+
+check('parseRdapDomain registrar fallback to IANA id, missing fields safe', () => {
+  const info = parseRdapDomain({ entities: [{ roles: ['registrar'], handle: '292' }] }, 'x.com', NOW);
+  assert.match(info.registrar, /292/);
+  assert.equal(info.daysToExpiry, null);
+  assert.deepEqual(info.nameservers, []);
+});
+
+check('parseRdapIp extracts network/range/org', () => {
+  const info = parseRdapIp({
+    name: 'GOGL', handle: 'NET-8-8-8-0-2', startAddress: '8.8.8.0', endAddress: '8.8.8.255',
+    status: ['active'],
+    entities: [{ roles: ['registrant'], handle: 'GOGL', vcardArray: ['vcard', [['fn', {}, 'text', 'Google LLC']]] }],
+  }, '8.8.8.8');
+  assert.equal(info.networkRange, '8.8.8.0 – 8.8.8.255');
+  assert.equal(info.registrantOrg, 'Google LLC');
+});
+
+check('selectSslCert picks valid over expired, latest expiry', () => {
+  const cert = selectSslCert([
+    { dns_names: ['example.com'], issuer: { friendly_name: 'Old CA' }, not_before: '2024-01-01T00:00:00Z', not_after: '2025-01-01T00:00:00Z' },
+    { dns_names: ['example.com', 'www.example.com'], issuer: { friendly_name: 'New CA' }, not_before: '2026-11-01T00:00:00Z', not_after: '2027-02-01T00:00:00Z' },
+    { dns_names: ['example.com'], issuer: { friendly_name: 'Revoked CA' }, not_before: '2026-12-01T00:00:00Z', not_after: '2027-12-01T00:00:00Z', revoked: true },
+  ], 'example.com', NOW);
+  assert.equal(cert.issuer, 'New CA');
+  assert.equal(cert.state, 'valid');
+  assert.equal(cert.daysRemaining, 51);
+});
+
+check('selectSslCert expiring-soon / expired / empty', () => {
+  const soon = selectSslCert([{ not_before: '2026-10-01T00:00:00Z', not_after: '2026-12-20T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
+  assert.equal(soon.state, 'expiring-soon');
+  const expired = selectSslCert([{ not_before: '2025-01-01T00:00:00Z', not_after: '2026-01-01T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
+  assert.equal(expired.state, 'expired');
+  assert.equal(selectSslCert([], 'a.com', NOW), null);
+});
+
+check('selectCrtShCert parses crt.sh format', () => {
+  const cert = selectCrtShCert([
+    { issuer_name: 'C=US, O=Test CA', name_value: 'example.com\nwww.example.com', not_before: '2026-11-01T00:00:00', not_after: '2027-11-01T00:00:00' },
+  ], 'example.com', NOW);
+  assert.equal(cert.issuer, 'C=US, O=Test CA');
+  assert.deepEqual(cert.dnsNames, ['example.com', 'www.example.com']);
+  assert.match(cert.source, /crt\.sh/);
+});
+
+check('parseSoa/Srv/Caa', () => {
+  const soa = parseSoaRecord('ns1.example.com. hostmaster.example.com. 2026121201 7200 3600 1209600 3600');
+  assert.equal(soa.mname, 'ns1.example.com');
+  assert.equal(soa.serial, 2026121201);
+  const srv = parseSrvRecord('10 5 5060 sip.example.com.');
+  assert.deepEqual([srv.priority, srv.weight, srv.port, srv.target], [10, 5, 5060, 'sip.example.com']);
+  const caa = parseCaaRecord('0 issue "letsencrypt.org"');
+  assert.deepEqual([caa.flags, caa.tag, caa.value], [0, 'issue', 'letsencrypt.org']);
+});
+
+check('parseSpf pass/warn/missing', () => {
+  assert.equal(parseSpf(['v=spf1 include:_spf.google.com -all']).status, 'pass');
+  assert.equal(parseSpf(['v=spf1 +all']).status, 'warn');
+  assert.equal(parseSpf(['v=spf1 -all', 'v=spf1 ~all']).status, 'warn');
+  assert.equal(parseSpf(['google-site-verification=abc']).status, 'missing');
+});
+
+check('parseDmarc pass/warn/missing', () => {
+  assert.equal(parseDmarc(['v=DMARC1; p=reject; rua=mailto:a@b.com']).status, 'pass');
+  assert.equal(parseDmarc(['v=DMARC1; p=none']).status, 'warn');
+  assert.equal(parseDmarc([]).status, 'missing');
+});
+
+check('parseDkimRecord found / not found', () => {
+  assert.ok(parseDkimRecord(['v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC7']));
+  assert.equal(parseDkimRecord(['v=spf1 -all']), null);
+});
+
+check('share query parse/build round-trip', () => {
+  assert.equal(parseShareQuery('?q=google.com'), 'google.com');
+  assert.equal(parseShareQuery('?q=8.8.8.8&x=1'), '8.8.8.8');
+  assert.equal(parseShareQuery(''), '');
+  assert.equal(buildShareUrl('https://ip-checker.bdhyperashraf71.me/', 'google.com'),
+    'https://ip-checker.bdhyperashraf71.me/?q=google.com');
+  assert.equal(buildShareUrl('https://x.me/?q=google.com', ''), 'https://x.me/');
+});
+
+console.log(`\n${pass} tests passed`);
+
+import {
+  propagationSummary, extractSubdomains, emailScore, parseBulkInput,
+} from '../src/services/proLogic.ts';
+import { STRINGS } from '../src/i18n.ts';
+
+check('propagation majority math', () => {
+  const s = propagationSummary([
+    { resolver: 'Google', answers: ['1.2.3.4'] },
+    { resolver: 'Cloudflare', answers: ['1.2.3.4'] },
+    { resolver: 'AliDNS', answers: ['5.6.7.8'] },
+    { resolver: 'DNS.SB', answers: null, error: 'Timed out' },
+  ]);
+  assert.equal(s.responded, 3);
+  assert.equal(s.percent, 67);
+  assert.deepEqual(s.matches, [true, true, false, false]);
+  assert.deepEqual(s.majority, ['1.2.3.4']);
+  assert.equal(propagationSummary([{ resolver: 'X', answers: null }]).percent, 0);
+});
+
+check('extractSubdomains dedupe/sort/wildcard/root excluded', () => {
+  assert.deepEqual(
+    extractSubdomains(
+      ['www.google.com', '*.mail.google.com', 'google.com', 'WWW.google.com', 'evilgoogle.com', 'api.google.com.'],
+      'google.com',
+    ),
+    ['api.google.com', 'mail.google.com', 'www.google.com'],
+  );
+});
+
+check('emailScore weights', () => {
+  const full = emailScore({
+    mxCount: 2, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
+    dkimFound: true, ptrOk: true,
+  });
+  assert.equal(full.score, 100);
+  const none = emailScore({ mxCount: 0, dkimFound: false, ptrOk: false });
+  assert.equal(none.score, 0);
+  const partial = emailScore({
+    mxCount: 1, spfRecord: 'v=spf1 ~all', dmarcRecord: 'v=DMARC1; p=none',
+    dkimFound: false, ptrOk: null,
+  });
+  // (20+18+10+0)/90 = 53.3 -> 53, PTR excluded from denominator
+  assert.equal(partial.score, 53);
+  assert.ok(partial.items.every((i) => i.label !== 'PTR / reverse DNS'));
+});
+
+check('parseBulkInput dedupe/cap/split', () => {
+  assert.deepEqual(parseBulkInput('a.com\nb.com, a.com; 8.8.8.8'), ['a.com', 'b.com', '8.8.8.8']);
+  assert.equal(parseBulkInput(Array.from({ length: 30 }, (_, i) => `h${i}.com`).join('\n')).length, 20);
+  assert.deepEqual(parseBulkInput('  \n '), []);
+});
+
+check('i18n bn/en key coverage', () => {
+  assert.deepEqual(Object.keys(STRINGS.bn).sort(), Object.keys(STRINGS.en).sort());
+  assert.ok(Object.values(STRINGS.bn).every((v) => v.trim().length > 0));
+});
+
+console.log(`\nAll ${pass} tests passed`);

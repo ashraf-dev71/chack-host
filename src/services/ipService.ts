@@ -1,4 +1,5 @@
 import { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData } from '../types';
+import { fetchDnsSecurity, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService';
 
 // Common Cloudflare datacenter (colo) IATA airport codes mapped to city/country
 const CLOUDFLARE_COLO_MAP: Record<string, string> = {
@@ -234,10 +235,10 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
 }
 
 /**
- * Fetch comprehensive DNS records for a domain (A, AAAA, MX, TXT, NS, CNAME)
+ * Fetch comprehensive DNS records for a domain (A, AAAA, MX, TXT, NS, CNAME, SOA, SRV, CAA)
  */
 export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData> {
-  const types = ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME'];
+  const types = ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'SRV', 'CAA'];
   const dns: DomainDNSData = {
     domain,
     a: [],
@@ -246,6 +247,9 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
     ns: [],
     txt: [],
     cname: [],
+    soa: [],
+    srv: [],
+    caa: [],
   };
 
   const results = await Promise.allSettled(
@@ -281,8 +285,19 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
       if (type === 'NS') dns.ns = answers.filter((a: any) => a.type === 2).map((a: any) => a.data);
       if (type === 'TXT') dns.txt = answers.filter((a: any) => a.type === 16).map((a: any) => (a.data || '').replace(/^"|"$/g, ''));
       if (type === 'CNAME') dns.cname = answers.filter((a: any) => a.type === 5).map((a: any) => a.data);
+      if (type === 'SOA') dns.soa = answers.filter((a: any) => a.type === 6).map((a: any) => parseSoaRecord(a.data));
+      if (type === 'SRV') dns.srv = answers.filter((a: any) => a.type === 33).map((a: any) => parseSrvRecord(a.data));
+      if (type === 'CAA') dns.caa = answers.filter((a: any) => a.type === 257).map((a: any) => parseCaaRecord(a.data));
     }
   });
+
+  // Email / issuance security summary (SPF, DMARC, DKIM common selectors, CAA).
+  // Never block the DNS card on it: failures leave `security` undefined.
+  try {
+    dns.security = await fetchDnsSecurity(domain, dns.txt, (dns.caa || []).map((c) => c.raw));
+  } catch {
+    // ignore
+  }
 
   return dns;
 }

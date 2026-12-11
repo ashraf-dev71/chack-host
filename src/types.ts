@@ -14,6 +14,10 @@ export interface DomainDNSData {
   ns: string[];
   txt: string[];
   cname: string[];
+  soa?: SoaRecord[];
+  srv?: SrvRecord[];
+  caa?: CaaRecord[];
+  security?: DnsSecurityData;
   httpStatus?: {
     online: boolean;
     statusCode?: number;
@@ -114,4 +118,77 @@ export interface SearchHistoryItem {
   ip: string;
   location: string;
   timestamp: number;
+}
+
+export interface SoaRecord {
+  mname: string;
+  rname: string;
+  serial?: number;
+  refresh?: number;
+  retry?: number;
+  expire?: number;
+  minimum?: number;
+  raw: string;
+}
+
+export interface SrvRecord {
+  priority?: number;
+  weight?: number;
+  port?: number;
+  target: string;
+  raw: string;
+}
+
+export interface CaaRecord {
+  flags?: number;
+  tag: string;
+  value: string;
+  raw: string;
+}
+
+export type SecurityStatus = 'pass' | 'warn' | 'missing';
+
+export interface DnsSecurityItem {
+  status: SecurityStatus;
+  record?: string;
+  detail: string;
+}
+
+export interface DnsSecurityData {
+  spf: DnsSecurityItem;
+  dmarc: DnsSecurityItem;
+  dkim: DnsSecurityItem & { selectorsChecked: string[]; foundSelectors: string[] };
+  caa: DnsSecurityItem;
+  dnssecNote: string;
+}
+
+export interface RdapInfo {
+  kind: 'domain' | 'ip';
+  query: string;
+  handle?: string;
+  name?: string;
+  registrar?: string;
+  registrantOrg?: string;
+  country?: string;
+  registeredAt?: string;
+  expiresAt?: string;
+  lastChangedAt?: string;
+  daysToExpiry?: number | null;
+  status: string[];
+  nameservers: string[];
+  dnssec?: boolean | null;
+  networkRange?: string;
+  source: string;
+}
+
+export interface SslInfo {
+  domain: string;
+  issuer: string;
+  notBefore: string;
+  notAfter: string;
+  daysRemaining: number;
+  state: 'valid' | 'expiring-soon' | 'expired' | 'not-yet-valid';
+  dnsNames: string[];
+  revoked?: boolean;
+  source: string;
 }

@@ -18,7 +18,18 @@ CheckHost is a client-side network intelligence dashboard for developers, sysadm
 | Area | What CheckHost reveals |
 | --- | --- |
 | **IP intelligence** | Location, timezone, ISP, ASN, organization, CIDR, reverse DNS, and routing details |
-| **DNS records** | A, AAAA, CNAME, MX, NS, and TXT records resolved through public DNS-over-HTTPS providers |
+| **DNS records** | A, AAAA, CNAME, MX, NS, TXT, SOA, SRV, and CAA records resolved through public DNS-over-HTTPS providers |
+| **WHOIS / RDAP** | Registrar, registration/expiry/last-changed dates with days-to-expiry warning, domain status, nameservers, and DNSSEC via RDAP (rdap.org); IP network handle/range/organization for IP searches |
+| **SSL certificate** | Issuer, validity window, days remaining, and covered names from public certificate-transparency logs (Cert Spotter, crt.sh fallback) — browsers cannot read a site's live certificate |
+| **DNS security** | SPF, DMARC, DKIM (common selectors checked: default, google, selector1/2, k1, mail, dkim, s1, s2), and CAA pass/warning/missing summary |
+| **Share & compare** | Shareable `?q=<host>` links that auto-run the lookup, plus side-by-side comparison of two hosts/IPs |
+| **DNS propagation** | Same record queried across Google, Cloudflare, AliDNS, and DNS.SB DoH resolvers (CORS-verified) with match/majority and propagation % |
+| **Subdomain finder** | Unique subdomains extracted from certificate-transparency logs (Cert Spotter / crt.sh) — discovered, not exhaustive, no brute-force |
+| **Email score** | Heuristic 0–100 deliverability score: MX 20, SPF 25, DMARC 25, DKIM 20, PTR 10, with per-item points and fix suggestions |
+| **IPv6 & WebRTC leak** | Visitor's own IPv4/IPv6 detection plus WebRTC ICE candidate check against the detected public IP |
+| **Bulk check** | Up to 20 domains/IPs, concurrency-capped with cancel, per-row status, CSV/JSON export |
+| **Dark mode & Bangla UI** | Light/dark/system theme and English/বাংলা interface switch, both persisted |
+| **PWA & PDF report** | Installable manifest + careful service worker (network-first navigations, API never cached); Print / Save PDF report of the current lookup |
 | **Connectivity** | Client-side latency measurements and HTTP/HTTPS reachability checks |
 | **Security signals** | Proxy, VPN, Tor, hosting, and datacenter indicators where data is available |
 | **Cloudflare edge** | Colo, protocol, TLS, WARP, and edge response diagnostics |
@@ -61,6 +72,7 @@ The development server runs at [http://localhost:3000](http://localhost:3000).
 ### Production checks
 
 ```bash
+npm test       # Parser logic tests (RDAP/SSL/DNS security/share link)
 npm run lint   # TypeScript check
 npm run build  # Production bundle in dist/
 npm run preview
@@ -87,6 +99,8 @@ Pushes to `main` automatically run the workflow in [`.github/workflows/deploy.ym
 The production site uses the custom domain [ip-checker.bdhyperashraf71.me](https://ip-checker.bdhyperashraf71.me/), configured through [`public/CNAME`](public/CNAME).
 
 ## Data and privacy
+
+Honest limits: SSL and subdomain data come from public certificate-transparency logs (browsers cannot read a live certificate, and CT subdomains are not exhaustive); DKIM is checked only for common selectors, so a custom selector can exist unseen; the email score is a heuristic; port scanning and uptime monitoring need a server and are not offered.
 
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 

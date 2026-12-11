@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Navbar } from './components/Navbar';
+import { Navbar, type ThemeChoice } from './components/Navbar';
 import { SearchHeader } from './components/SearchHeader';
 import { MainIPCard } from './components/MainIPCard';
 import { DomainDNSCard } from './components/DomainDNSCard';
@@ -9,6 +9,13 @@ import { NetworkDetails } from './components/NetworkDetails';
 import { CloudflareEdgeCard } from './components/CloudflareEdgeCard';
 import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
+import { ProInsights } from './components/ProInsights';
+import { CompareCard } from './components/CompareCard';
+import { parseShareQuery } from './services/proLogic';
+import {
+  PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
+} from './components/ExtraCards';
+import { t, type Lang } from './i18n';
 import { 
   fetchIPDetails, 
   fetchCloudflareTrace, 
@@ -28,8 +35,9 @@ import {
   ShieldCheck, 
   Zap, 
   Globe2, 
-  Check, 
-  Info 
+  Check,
+  Info,
+  Printer
 } from 'lucide-react';
 
 const STORAGE_KEY = 'ip_checker_recent_searches_v1';
@@ -51,6 +59,39 @@ export default function App() {
   const [activeQuery, setActiveQuery] = useState<string>('');
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
   const [isRawJsonOpen, setIsRawJsonOpen] = useState<boolean>(false);
+  const [propagationSummary, setPropagationSummary] = useState<string>('');
+  const [theme, setTheme] = useState<ThemeChoice>(() => {
+    try {
+      const saved = localStorage.getItem('checkhost_theme');
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    } catch { /* ignore */ }
+    return 'system';
+  });
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      const saved = localStorage.getItem('checkhost_lang');
+      if (saved === 'en' || saved === 'bn') return saved;
+    } catch { /* ignore */ }
+    return (navigator.language || '').toLowerCase().startsWith('bn') ? 'bn' : 'en';
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('checkhost_theme', theme); } catch { /* ignore */ }
+    const apply = () => {
+      const dark = theme === 'dark' ||
+        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.classList.toggle('dark', dark);
+    };
+    apply();
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener?.('change', apply);
+    return () => mq.removeEventListener?.('change', apply);
+  }, [theme]);
+
+  useEffect(() => {
+    try { localStorage.setItem('checkhost_lang', lang); } catch { /* ignore */ }
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   // Load search history from localStorage
   useEffect(() => {
@@ -92,8 +133,8 @@ export default function App() {
   };
 
   // Initial load: Fetch current client IP, Cloudflare trace, and Latency
-  const loadInitialData = useCallback(async () => {
-    setIsLoading(true);
+  const loadInitialData = useCallback(async (preserveCurrent = false) => {
+    if (!preserveCurrent) setIsLoading(true);
     setError(null);
 
     try {
@@ -106,9 +147,11 @@ export default function App() {
 
       if (ipData.status === 'fulfilled') {
         setMyIPDetails(ipData.value);
-        setCurrentDetails(ipData.value);
-        setActiveQuery('');
-      } else {
+        if (!preserveCurrent) {
+          setCurrentDetails(ipData.value);
+          setActiveQuery('');
+        }
+      } else if (!preserveCurrent) {
         throw new Error(ipData.reason?.message || 'Failed to detect IP address');
       }
 
@@ -122,14 +165,24 @@ export default function App() {
 
       setDeviceInfo(getClientDeviceInfo());
     } catch (err: any) {
-      setError(err?.message || 'Could not fetch IP details. Please check your network connection.');
+      if (!preserveCurrent) {
+        setError(err?.message || 'Could not fetch IP details. Please check your network connection.');
+      }
     } finally {
-      setIsLoading(false);
+      if (!preserveCurrent) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadInitialData();
+    const sharedQuery = parseShareQuery(window.location.search);
+    if (sharedQuery) {
+      // Shared link (?q=host): look that host up, load my-IP data in background.
+      loadInitialData(true);
+      handleSearch(sharedQuery);
+    } else {
+      loadInitialData();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadInitialData]);
 
   // Search target IP or Domain
@@ -142,6 +195,13 @@ export default function App() {
       const details = await fetchIPDetails(query.trim());
       setCurrentDetails(details);
       setActiveQuery(query.trim());
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('q', query.trim());
+        window.history.replaceState(null, '', url.toString());
+      } catch {
+        // ignore
+      }
       addToHistory(
         query.trim(),
         details.ip,
@@ -156,6 +216,13 @@ export default function App() {
 
   // Reset back to user's detected IP
   const handleResetMyIP = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('q');
+      window.history.replaceState(null, '', url.toString());
+    } catch {
+      // ignore
+    }
     if (myIPDetails) {
       setCurrentDetails(myIPDetails);
       setActiveQuery('');
@@ -186,8 +253,12 @@ export default function App() {
       <Navbar
         currentIP={myIPDetails?.ip}
         isDetecting={isLoading}
-        onRefresh={loadInitialData}
+        onRefresh={() => { handleResetMyIP(); loadInitialData(); }}
         latency={latencyResult.cloudflareLatency}
+        theme={theme}
+        onThemeChange={setTheme}
+        lang={lang}
+        onLangChange={setLang}
       />
 
       {/* Main Content Area */}
@@ -200,6 +271,7 @@ export default function App() {
           searchHistory={searchHistory}
           onClearHistory={handleClearHistory}
           currentQuery={activeQuery}
+          lang={lang}
         />
 
         {/* Error Alert if any */}
@@ -254,6 +326,52 @@ export default function App() {
                 onSelectIP={(ip) => handleSearch(ip)}
               />
             )}
+
+            {/* WHOIS/RDAP + SSL certificate */}
+            <ProInsights
+              target={currentDetails.queriedDomain || currentDetails.ip}
+              isDomain={Boolean(currentDetails.queriedDomain)}
+              lang={lang}
+            />
+
+            {/* Compare with a second host */}
+            <CompareCard current={currentDetails} currentQuery={activeQuery} />
+
+            {/* Print-only report header */}
+            <div className="print-only">
+              <h1>CheckHost Report — {currentDetails.queriedDomain || currentDetails.ip}</h1>
+              <p>Generated: {new Date().toLocaleString()}</p>
+              {propagationSummary && <p>DNS propagation: {propagationSummary}</p>}
+            </div>
+
+            <div className="no-print flex justify-end">
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                <Printer className="h-4 w-4" />
+                {t(lang, 'printPdf')}
+              </button>
+            </div>
+
+            {currentDetails.queriedDomain && (
+              <>
+                <EmailScoreCard details={currentDetails} lang={lang} />
+                <PropagationCard
+                  domain={currentDetails.queriedDomain}
+                  lang={lang}
+                  onSummary={setPropagationSummary}
+                />
+                <SubdomainCard
+                  domain={currentDetails.queriedDomain}
+                  lang={lang}
+                  onSelect={handleSearch}
+                />
+              </>
+            )}
+
+            <LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} />
+            <BulkCheckCard lang={lang} onSelect={handleSearch} />
 
             {/* Interactive Leaflet Map */}
             <InteractiveMap

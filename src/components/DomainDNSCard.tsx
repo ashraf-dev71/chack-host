@@ -19,7 +19,7 @@ interface DomainDNSCardProps {
   onSelectIP?: (ip: string) => void;
 }
 
-type RecordTab = 'all' | 'A' | 'AAAA' | 'MX' | 'NS' | 'TXT' | 'CNAME';
+type RecordTab = 'all' | 'A' | 'AAAA' | 'MX' | 'NS' | 'TXT' | 'CNAME' | 'SOA' | 'SRV' | 'CAA';
 
 export function DomainDNSCard({
   dnsData,
@@ -53,6 +53,13 @@ export function DomainDNSCard({
     dnsData.mx.forEach((m) => lines.push(`${dnsData.domain}.\tIN\tMX\t${m.priority || 10}\t${m.host}`));
     dnsData.ns.forEach((ns) => lines.push(`${dnsData.domain}.\tIN\tNS\t${ns}`));
     dnsData.txt.forEach((txt) => lines.push(`${dnsData.domain}.\tIN\tTXT\t"${txt}"`));
+    (dnsData.soa || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tSOA\t${r.raw}`));
+    (dnsData.srv || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tSRV\t${r.raw}`));
+    (dnsData.caa || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tCAA\t${r.raw}`));
+    if (dnsData.security?.dmarc.record) lines.push(`_dmarc.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dmarc.record}"`);
+    if (dnsData.security?.dkim.record && dnsData.security.dkim.foundSelectors[0]) {
+      lines.push(`${dnsData.security.dkim.foundSelectors[0]}._domainkey.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dkim.record}"`);
+    }
 
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
@@ -69,7 +76,10 @@ export function DomainDNSCard({
     dnsData.mx.length + 
     dnsData.ns.length + 
     dnsData.txt.length + 
-    dnsData.cname.length;
+    dnsData.cname.length +
+    (dnsData.soa?.length || 0) +
+    (dnsData.srv?.length || 0) +
+    (dnsData.caa?.length || 0);
 
   const tabs: { id: RecordTab; label: string; count: number }[] = [
     { id: 'all', label: 'All Records', count: totalRecords },
@@ -79,7 +89,19 @@ export function DomainDNSCard({
     { id: 'NS', label: 'NS (Nameservers)', count: dnsData.ns.length },
     { id: 'TXT', label: 'TXT', count: dnsData.txt.length },
     { id: 'CNAME', label: 'CNAME', count: dnsData.cname.length },
+    { id: 'SOA', label: 'SOA', count: dnsData.soa?.length || 0 },
+    { id: 'SRV', label: 'SRV', count: dnsData.srv?.length || 0 },
+    { id: 'CAA', label: 'CAA', count: dnsData.caa?.length || 0 },
   ];
+
+  const securityItems = dnsData.security
+    ? [
+        { label: 'SPF', item: dnsData.security.spf },
+        { label: 'DMARC', item: dnsData.security.dmarc },
+        { label: 'DKIM (common selectors checked)', item: dnsData.security.dkim },
+        { label: 'CAA', item: dnsData.security.caa },
+      ]
+    : [];
 
   const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dnsData.domain)}&sz=64`;
 
@@ -376,6 +398,84 @@ export function DomainDNSCard({
                 </div>
               </div>
             )}
+
+            {/* SOA Records */}
+            {(activeTab === 'all' || activeTab === 'SOA') && (dnsData.soa?.length || 0) > 0 && (
+              <div className="space-y-1.5 pt-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-mono">SOA</span>
+                  Start of Authority ({dnsData.soa!.length})
+                </span>
+                {dnsData.soa!.map((r, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
+                    <div>Primary NS: <b>{r.mname}</b> · Admin: {r.rname}</div>
+                    <div className="text-slate-500 mt-1">Serial {r.serial ?? '—'} · Refresh {r.refresh ?? '—'}s · Retry {r.retry ?? '—'}s · Expire {r.expire ?? '—'}s · Minimum TTL {r.minimum ?? '—'}s</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* SRV Records */}
+            {(activeTab === 'all' || activeTab === 'SRV') && (dnsData.srv?.length || 0) > 0 && (
+              <div className="space-y-1.5 pt-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-mono">SRV</span>
+                  Service Records ({dnsData.srv!.length})
+                </span>
+                {dnsData.srv!.map((r, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
+                    {r.target}:{r.port ?? '—'} <span className="text-slate-500">(priority {r.priority ?? '—'}, weight {r.weight ?? '—'})</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* CAA Records */}
+            {(activeTab === 'all' || activeTab === 'CAA') && (dnsData.caa?.length || 0) > 0 && (
+              <div className="space-y-1.5 pt-2">
+                <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                  <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[10px] font-mono">CAA</span>
+                  Certificate Authority Authorization ({dnsData.caa!.length})
+                </span>
+                {dnsData.caa!.map((r, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
+                    {r.flags ?? 0} {r.tag} "{r.value}"
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* DNS security summary */}
+        {securityItems.length > 0 && (
+          <div className="mt-5 pt-4 border-t border-slate-100">
+            <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5 mb-2.5">
+              <ShieldCheck className="h-4 w-4 text-emerald-600" /> Email &amp; Issuance Security
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {securityItems.map(({ label, item }) => (
+                <div key={label} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-800">{label}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                      item.status === 'pass'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : item.status === 'warn'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-rose-100 text-rose-800'
+                    }`}>
+                      {item.status === 'pass' ? 'Pass' : item.status === 'warn' ? 'Warning' : 'Missing'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">{item.detail}</p>
+                  {item.record && (
+                    <p className="text-[11px] font-mono text-slate-600 mt-1.5 break-all">{item.record}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-400 mt-2">{dnsData.security!.dnssecNote}</p>
           </div>
         )}
       </div>

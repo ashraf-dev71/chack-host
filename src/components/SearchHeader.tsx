@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
-import { Search, RotateCcw, Compass, History, X, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check } from 'lucide-react';
+import { buildShareUrl } from '../services/proLogic';
+import { t, type Lang } from '../i18n';
 import { SearchHistoryItem } from '../types';
 
 interface SearchHeaderProps {
@@ -9,6 +11,7 @@ interface SearchHeaderProps {
   searchHistory: SearchHistoryItem[];
   onClearHistory: () => void;
   currentQuery?: string;
+  lang?: Lang;
 }
 
 const PRESETS = [
@@ -27,8 +30,25 @@ export function SearchHeader({
   searchHistory,
   onClearHistory,
   currentQuery,
+  lang = 'en',
 }: SearchHeaderProps) {
   const [inputVal, setInputVal] = useState('');
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  // Keep the input in sync when a lookup comes from a shared link / preset / history.
+  useEffect(() => {
+    if (currentQuery) setInputVal(currentQuery);
+  }, [currentQuery]);
+
+  const handleCopyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(buildShareUrl(window.location.href, currentQuery || inputVal.trim()));
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,7 +74,7 @@ export function SearchHeader({
             type="text"
             value={inputVal}
             onChange={(e) => setInputVal(e.target.value)}
-            placeholder="Search any IP address or domain (e.g., 1.1.1.1, 8.8.8.8, google.com)..."
+            placeholder={t(lang, 'searchPlaceholder')}
             className="w-full pl-11 pr-24 py-3.5 bg-white hover:border-slate-300 text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 shadow-sm outline-none transition-all font-mono"
           />
           {inputVal && (
@@ -81,8 +101,21 @@ export function SearchHeader({
             ) : (
               <Sparkles className="h-4 w-4 text-white" />
             )}
-            <span className="hidden sm:inline">Lookup</span>
+            <span className="hidden sm:inline">{t(lang, 'lookup')}</span>
           </button>
+
+          {currentQuery && (
+            <button
+              id="copy-share-link-btn"
+              type="button"
+              onClick={handleCopyShareLink}
+              className="px-3 sm:px-4 py-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs sm:text-sm font-medium transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              title="Copy a shareable link to this lookup"
+            >
+              {linkCopied ? <Check className="h-4 w-4 text-emerald-600" /> : <Link2 className="h-4 w-4 text-emerald-600" />}
+              <span className="hidden md:inline">{linkCopied ? t(lang, 'copied') : t(lang, 'share')}</span>
+            </button>
+          )}
 
           {currentQuery && (
             <button
@@ -96,7 +129,7 @@ export function SearchHeader({
               title="Back to my live IP address"
             >
               <RotateCcw className="h-4 w-4 text-slate-500" />
-              <span className="hidden md:inline">My IP</span>
+              <span className="hidden md:inline">{t(lang, 'myIp')}</span>
             </button>
           )}
         </div>
