@@ -30,12 +30,10 @@ export async function fetchWithTimeout(
   init?: RequestInit,
 ): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  // Keep the timer armed after headers arrive so a stalled response body
+  // (res.json()/res.text()) also times out instead of hanging the card.
+  setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...init, signal: controller.signal });
 }
 
 /** WHOIS via RDAP (rdap.org bootstrap redirects to the registry; CORS-enabled). */
@@ -55,6 +53,9 @@ export async function fetchRdap(query: string, isIP: boolean): Promise<RdapInfo>
   }
   if (!res.ok) throw new Error(`RDAP lookup failed (HTTP ${res.status}).`);
   const data = await res.json();
+  if (!data || typeof data !== 'object' || data.errorCode) {
+    throw new Error('RDAP registry returned no usable record for this query.');
+  }
   return isIP ? parseRdapIp(data, query) : parseRdapDomain(data, query);
 }
 
@@ -186,6 +187,9 @@ export async function fetchPropagation(domain: string, type: string): Promise<Pr
         });
         if (!res.ok) return { resolver: resolver.name, answers: null, error: `HTTP ${res.status}` };
         const data = await res.json();
+        if (typeof data?.Status === 'number' && data.Status !== 0 && data.Status !== 3) {
+          return { resolver: resolver.name, answers: null, error: `DNS status ${data.Status}` };
+        }
         const answers = Array.isArray(data.Answer)
           ? data.Answer.filter((a: any) => !code || a.type === code).map((a: any) => String(a.data))
           : [];
@@ -207,6 +211,10 @@ const certSpotterCache = new Map<string, Promise<any[]>>();
 export function fetchCertSpotterIssuances(domain: string): Promise<any[]> {
   const key = domain.toLowerCase();
   if (!certSpotterCache.has(key)) {
+    if (certSpotterCache.size >= 30) {
+      const oldest = certSpotterCache.keys().next().value;
+      if (oldest) certSpotterCache.delete(oldest);
+    }
     certSpotterCache.set(
       key,
       (async () => {

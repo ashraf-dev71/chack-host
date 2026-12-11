@@ -1,5 +1,8 @@
 import { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData } from '../types';
-import { fetchDnsSecurity, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService';
+import { fetchDnsSecurity, fetchWithTimeout, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService';
+import { sanitizeInput } from './proLogic';
+
+export { sanitizeInput, isValidIpv6 } from './proLogic';
 
 // Common Cloudflare datacenter (colo) IATA airport codes mapped to city/country
 const CLOUDFLARE_COLO_MAP: Record<string, string> = {
@@ -116,45 +119,6 @@ function parseCloudflareTraceText(text: string): CloudflareTrace {
 /**
  * Sanitize user input to extract clean domain or IP (strip http://, https://, paths, ports)
  */
-export function sanitizeInput(input?: string): {
-  clean: string;
-  isIP: boolean;
-  isDomain: boolean;
-} {
-  if (!input) return { clean: '', isIP: false, isDomain: false };
-  let clean = input.trim();
-
-  // Strip protocol
-  clean = clean.replace(/^[a-zA-Z]+:\/\//, '');
-
-  // Strip path, query, hash
-  clean = clean.split('/')[0].split('?')[0].split('#')[0];
-
-  // Strip port if IPv4 or domain (e.g. example.com:443 or 8.8.8.8:53)
-  if (!clean.startsWith('[') && clean.includes(':') && clean.indexOf(':') === clean.lastIndexOf(':')) {
-    const [host, port] = clean.split(':');
-    if (!isNaN(Number(port))) {
-      clean = host;
-    }
-  }
-
-  clean = clean.trim();
-
-  // Check if IPv4
-  const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
-  // Check if IPv6
-  const ipv6Regex = /^(([0-9a-fA-F]{1,4}:){1,7}[0-9a-fA-F]{1,4}|::1|([0-9a-fA-F]{1,4}:)*:[0-9a-fA-F]{1,4})$/;
-  const isIPv4 = ipv4Regex.test(clean);
-  const isIPv6 = ipv6Regex.test(clean) || (clean.includes(':') && !clean.includes('.'));
-  const isIP = isIPv4 || isIPv6;
-
-  // Domain check: has letters/numbers, dots, and valid TLD pattern
-  const domainRegex = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
-  const isDomain = !isIP && (domainRegex.test(clean) || clean.includes('.'));
-
-  return { clean, isIP, isDomain };
-}
-
 /**
  * Resolve domain name to IP addresses using public DNS-over-HTTPS (Google & Cloudflare)
  */
@@ -184,7 +148,7 @@ export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: st
       }
 
       // If no A record, check for AAAA (IPv6)
-      const resV6 = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=AAAA`);
+      const resV6 = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=AAAA`, 4500);
       if (resV6.ok) {
         const dataV6 = await resV6.json();
         if (dataV6.Answer && Array.isArray(dataV6.Answer)) {
@@ -262,7 +226,7 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
       clearTimeout(timer);
       if (!res.ok) return { type: t, answers: [] };
       const data = await res.json();
-      return { type: t, answers: data.Answer || [] };
+      return { type: t, answers: Array.isArray(data.Answer) ? data.Answer : [] };
     })
   );
 
@@ -283,7 +247,7 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
           });
       }
       if (type === 'NS') dns.ns = answers.filter((a: any) => a.type === 2).map((a: any) => a.data);
-      if (type === 'TXT') dns.txt = answers.filter((a: any) => a.type === 16).map((a: any) => (a.data || '').replace(/^"|"$/g, ''));
+      if (type === 'TXT') dns.txt = answers.filter((a: any) => a.type === 16).map((a: any) => String(a.data || '').replace(/"\s+"/g, '').replace(/^"|"$/g, ''));
       if (type === 'CNAME') dns.cname = answers.filter((a: any) => a.type === 5).map((a: any) => a.data);
       if (type === 'SOA') dns.soa = answers.filter((a: any) => a.type === 6).map((a: any) => parseSoaRecord(a.data));
       if (type === 'SRV') dns.srv = answers.filter((a: any) => a.type === 33).map((a: any) => parseSrvRecord(a.data));
@@ -308,53 +272,75 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
 export async function probeHostHttp(domain: string): Promise<{ online: boolean; latencyMs: number; protocol: string }> {
   const start = performance.now();
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-    await fetch(`https://${domain}/favicon.ico`, {
+    await fetchWithTimeout(`https://${domain}/favicon.ico`, 3500, {
       mode: 'no-cors',
-      signal: controller.signal,
       cache: 'no-store',
     });
-    clearTimeout(timer);
-    const latencyMs = Math.max(2, Math.round(performance.now() - start));
-    return { online: true, latencyMs, protocol: 'HTTPS' };
+    return { online: true, latencyMs: Math.max(2, Math.round(performance.now() - start)), protocol: 'HTTPS' };
   } catch {
-    try {
-      const controller2 = new AbortController();
-      const timer2 = setTimeout(() => controller2.abort(), 3000);
-      await fetch(`http://${domain}/`, {
-        mode: 'no-cors',
-        signal: controller2.signal,
-        cache: 'no-store',
-      });
-      clearTimeout(timer2);
-      const latencyMs = Math.max(2, Math.round(performance.now() - start));
-      return { online: true, latencyMs, protocol: 'HTTP' };
-    } catch {
-      return { online: false, latencyMs: 0, protocol: 'Unreachable' };
+    // An http:// fallback from an https page is blocked as mixed content, so
+    // only try it when this page itself is served over http.
+    if (typeof window !== 'undefined' && window.location.protocol === 'http:') {
+      const start2 = performance.now();
+      try {
+        await fetchWithTimeout(`http://${domain}/`, 3000, { mode: 'no-cors', cache: 'no-store' });
+        return { online: true, latencyMs: Math.max(2, Math.round(performance.now() - start2)), protocol: 'HTTP' };
+      } catch { /* fall through */ }
     }
+    return { online: false, latencyMs: 0, protocol: 'Unreachable' };
   }
 }
 
 /**
  * Reverse DNS (PTR) lookup for an IP address
  */
-export async function resolveReverseDNS(ip: string): Promise<string | undefined> {
-  if (!ip || ip.includes(':')) return undefined; // basic IPv4
-  try {
-    const parts = ip.split('.').reverse().join('.');
-    const ptrQuery = `${parts}.in-addr.arpa`;
-    const res = await fetch(`https://dns.google/resolve?name=${encodeURIComponent(ptrQuery)}&type=PTR`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.Answer && data.Answer.length > 0) {
-        return (data.Answer[0].data || '').replace(/\.$/, '');
-      }
-    }
-  } catch {
-    // fallback
+export async function resolveReverseDNS(ip: string): Promise<string | null | undefined> {
+  if (!ip) return undefined;
+  let ptrQuery: string;
+  if (ip.includes(':')) {
+    const expanded = expandIpv6(ip);
+    if (!expanded) return undefined;
+    ptrQuery = `${expanded.replace(/:/g, '').split('').reverse().join('.')}.ip6.arpa`;
+  } else {
+    const parts = ip.split('.');
+    if (parts.length !== 4) return undefined;
+    ptrQuery = `${parts.reverse().join('.')}.in-addr.arpa`;
   }
-  return undefined;
+  try {
+    const res = await fetchWithTimeout(
+      `https://dns.google/resolve?name=${encodeURIComponent(ptrQuery)}&type=PTR`,
+      4000,
+    );
+    if (!res.ok) return undefined;
+    const data = await res.json();
+    if (Array.isArray(data.Answer) && data.Answer.length > 0) {
+      return String(data.Answer[0].data || '').replace(/\.$/, '') || null;
+    }
+    return null; // lookup worked, no PTR record
+  } catch {
+    return undefined; // unknown — do not penalise the email score
+  }
+}
+
+function expandIpv6(ip: string): string | null {
+  let value = ip.toLowerCase();
+  const last = value.split(':').pop() || '';
+  if (last.includes('.')) {
+    const v4 = last.split('.').map(Number);
+    if (v4.length !== 4 || v4.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return null;
+    const hex = ((v4[0] << 8) | v4[1]).toString(16).padStart(4, '0') +
+      ((v4[2] << 8) | v4[3]).toString(16).padStart(4, '0');
+    value = `${value.slice(0, value.length - last.length)}${hex.slice(0, 4)}:${hex.slice(4)}`;
+  }
+  const [left, right] = value.split('::');
+  const leftParts = left ? left.split(':').filter(Boolean) : [];
+  const rightParts = right ? right.split(':').filter(Boolean) : [];
+  if (!value.includes('::') && leftParts.length !== 8) return null;
+  const missing = 8 - leftParts.length - rightParts.length;
+  if (missing < 0) return null;
+  const groups = [...leftParts, ...Array(missing).fill('0'), ...rightParts];
+  if (groups.length !== 8 || !groups.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => g.padStart(4, '0')).join(':');
 }
 
 /**
@@ -382,8 +368,10 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
       const resolved = await resolveDomainToIP(clean);
       targetIP = resolved.primaryIP;
       resolvedIPs = resolved.allIPs;
-    } else {
+    } else if (isIP) {
       targetIP = clean;
+    } else {
+      throw new Error(`"${query.trim()}" is not a valid IP address or domain name.`);
     }
   }
 
@@ -401,7 +389,7 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
   // If IP lookup (not domain), perform reverse DNS check
   let reverseHostname: string | undefined = undefined;
   if (!queriedDomain && targetIP) {
-    reverseHostname = await resolveReverseDNS(targetIP);
+    reverseHostname = (await resolveReverseDNS(targetIP)) || undefined;
   }
 
   // Try ipwho.is first
@@ -415,7 +403,7 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
 
     if (res.ok) {
       const data = await res.json();
-      if (data.success !== false) {
+      if (data.success !== false && typeof data.ip === 'string' && data.ip) {
         return {
           ip: data.ip,
           type: data.type || (data.ip.includes(':') ? 'IPv6' : 'IPv4'),
@@ -487,8 +475,13 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
 
     if (res.ok) {
       const data = await res.json();
+      // Never present the visitor's own IP as the searched target.
+      if (targetIP && data.ipAddress && data.ipAddress.toLowerCase() !== targetIP.toLowerCase()) {
+        throw new Error('fallback returned a different IP');
+      }
+      if (!data.ipAddress && !targetIP) throw new Error('no IP in fallback response');
       return {
-        ip: data.ipAddress || targetIP || 'Unknown',
+        ip: data.ipAddress || targetIP,
         type: data.ipVersion === 6 ? 'IPv6' : 'IPv4',
         hostname: queriedDomain || reverseHostname,
         queriedDomain,
@@ -518,14 +511,15 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
     // Continue to fallback 2
   }
 
-  // Fallback 2: api.ipify.org to get IP at least
-  try {
-    const res = await fetch('https://api64.ipify.org?format=json');
+  // Fallback 2: api.ipify.org — ONLY for the visitor's own IP. Using it for a
+  // searched target would silently show the visitor's IP as the result.
+  if (!targetIP) try {
+    const res = await fetchWithTimeout('https://api64.ipify.org?format=json', 5000);
     if (res.ok) {
       const data = await res.json();
       return {
         ip: data.ip,
-        type: data.ip.includes(':') ? 'IPv6' : 'IPv4',
+        type: String(data.ip).includes(':') ? 'IPv6' : 'IPv4',
         hostname: queriedDomain || reverseHostname,
         queriedDomain,
         resolvedIPs,
@@ -570,7 +564,7 @@ export async function measureLatencies(): Promise<LatencyTestResult> {
   // Test Cloudflare edge (1.1.1.1)
   try {
     const t0 = performance.now();
-    await fetch('https://1.1.1.1/cdn-cgi/trace?_=' + Math.random(), {
+    await fetchWithTimeout('https://1.1.1.1/cdn-cgi/trace?_=' + Date.now(), 4000, {
       cache: 'no-store',
       mode: 'cors',
     });
@@ -580,7 +574,7 @@ export async function measureLatencies(): Promise<LatencyTestResult> {
     // try fallback image beacon
     try {
       const t0 = performance.now();
-      await fetch('https://cloudflare.com/favicon.ico?_=' + Math.random(), {
+      await fetchWithTimeout('https://cloudflare.com/favicon.ico?_=' + Date.now(), 4000, {
         mode: 'no-cors',
         cache: 'no-store',
       });
@@ -594,7 +588,7 @@ export async function measureLatencies(): Promise<LatencyTestResult> {
   // Test Google DNS (dns.google)
   try {
     const t0 = performance.now();
-    await fetch('https://dns.google/resolve?name=example.com&type=A&_=' + Math.random(), {
+    await fetchWithTimeout('https://dns.google/resolve?name=example.com&type=A&_=' + Date.now(), 4000, {
       cache: 'no-store',
     });
     const t1 = performance.now();
@@ -668,7 +662,7 @@ export function getClientDeviceInfo(): ClientDeviceInfo {
  * Generate Country Flag Emoji from 2-letter ISO code
  */
 export function getFlagEmoji(countryCode?: string): string {
-  if (!countryCode || countryCode.length !== 2) return '🌐';
+  if (!countryCode || !/^[A-Za-z]{2}$/.test(countryCode)) return '🌐';
   const codePoints = countryCode
     .toUpperCase()
     .split('')

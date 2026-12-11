@@ -3,11 +3,28 @@
      falling back to the cached app shell when offline.
    - Same-origin static assets: stale-while-revalidate.
    - Cross-origin / API requests: network only, never cached. */
-const CACHE = 'checkhost-v2-shell';
+const CACHE = 'checkhost-v2.1-shell';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(['./', './manifest.webmanifest', './icon.svg'])),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      // Precache the shell plus the hashed JS/CSS it references, so the app
+      // works offline after the very first visit. Each item is best-effort:
+      // one failure must not kill the whole service worker.
+      const urls = new Set(['./', './manifest.webmanifest', './icon.svg', './icon-maskable.svg']);
+      try {
+        const shell = await fetch('./');
+        if (shell.ok) {
+          const html = await shell.clone().text();
+          await cache.put('./', shell);
+          for (const match of html.matchAll(/(?:src|href)="(\.?\/?assets\/[^"]+)"/g)) {
+            urls.add(match[1].startsWith('./') ? match[1] : `./${match[1].replace(/^\//, '')}`);
+          }
+        }
+      } catch { /* offline install; runtime caching will fill in */ }
+      await Promise.allSettled([...urls].map((u) => cache.add(u)));
+    })(),
   );
   self.skipWaiting();
 });
@@ -18,7 +35,7 @@ self.addEventListener('activate', (event) => {
       Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
     ),
   );
-  self.clients.claim();
+  event.waitUntil(self.clients.claim());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -31,11 +48,15 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put('./', copy));
+          if (response.ok && !response.redirected) {
+            const copy = response.clone();
+            event.waitUntil(
+              caches.open(CACHE).then((cache) => cache.put('./', copy)).catch(() => {}),
+            );
+          }
           return response;
         })
-        .catch(() => caches.match('./')),
+        .catch(async () => (await caches.match('./')) || Response.error()),
     );
     return;
   }
@@ -44,9 +65,11 @@ self.addEventListener('fetch', (event) => {
     caches.match(request).then((cached) => {
       const network = fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (response.ok && !response.redirected) {
             const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
+            event.waitUntil(
+              caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {}),
+            );
           }
           return response;
         })

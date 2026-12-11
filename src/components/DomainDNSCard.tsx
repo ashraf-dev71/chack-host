@@ -12,11 +12,13 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { DomainDNSData } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface DomainDNSCardProps {
   dnsData: DomainDNSData;
   primaryIP: string;
   onSelectIP?: (ip: string) => void;
+  lang?: Lang;
 }
 
 type RecordTab = 'all' | 'A' | 'AAAA' | 'MX' | 'NS' | 'TXT' | 'CNAME' | 'SOA' | 'SRV' | 'CAA';
@@ -25,7 +27,9 @@ export function DomainDNSCard({
   dnsData,
   primaryIP,
   onSelectIP,
+  lang = 'en',
 }: DomainDNSCardProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const [activeTab, setActiveTab] = useState<RecordTab>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copiedZone, setCopiedZone] = useState(false);
@@ -50,15 +54,15 @@ export function DomainDNSCard({
     dnsData.a.forEach((ip) => lines.push(`${dnsData.domain}.\tIN\tA\t${ip}`));
     dnsData.aaaa.forEach((ip) => lines.push(`${dnsData.domain}.\tIN\tAAAA\t${ip}`));
     dnsData.cname.forEach((alias) => lines.push(`${dnsData.domain}.\tIN\tCNAME\t${alias}`));
-    dnsData.mx.forEach((m) => lines.push(`${dnsData.domain}.\tIN\tMX\t${m.priority || 10}\t${m.host}`));
+    dnsData.mx.forEach((m) => lines.push(`${dnsData.domain}.\tIN\tMX\t${m.priority ?? 10}\t${m.host}`));
     dnsData.ns.forEach((ns) => lines.push(`${dnsData.domain}.\tIN\tNS\t${ns}`));
-    dnsData.txt.forEach((txt) => lines.push(`${dnsData.domain}.\tIN\tTXT\t"${txt}"`));
+    dnsData.txt.forEach((txt) => lines.push(`${dnsData.domain}.\tIN\tTXT\t"${txt.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`));
     (dnsData.soa || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tSOA\t${r.raw}`));
     (dnsData.srv || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tSRV\t${r.raw}`));
     (dnsData.caa || []).forEach((r) => lines.push(`${dnsData.domain}.\tIN\tCAA\t${r.raw}`));
-    if (dnsData.security?.dmarc.record) lines.push(`_dmarc.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dmarc.record}"`);
+    if (dnsData.security?.dmarc.record) lines.push(`_dmarc.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dmarc.record.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
     if (dnsData.security?.dkim.record && dnsData.security.dkim.foundSelectors[0]) {
-      lines.push(`${dnsData.security.dkim.foundSelectors[0]}._domainkey.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dkim.record}"`);
+      lines.push(`${dnsData.security.dkim.foundSelectors[0]}._domainkey.${dnsData.domain}.\tIN\tTXT\t"${dnsData.security.dkim.record.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
     }
 
     try {
@@ -82,11 +86,11 @@ export function DomainDNSCard({
     (dnsData.caa?.length || 0);
 
   const tabs: { id: RecordTab; label: string; count: number }[] = [
-    { id: 'all', label: 'All Records', count: totalRecords },
-    { id: 'A', label: 'A (IPv4)', count: dnsData.a.length },
-    { id: 'AAAA', label: 'AAAA (IPv6)', count: dnsData.aaaa.length },
-    { id: 'MX', label: 'MX (Mail)', count: dnsData.mx.length },
-    { id: 'NS', label: 'NS (Nameservers)', count: dnsData.ns.length },
+    { id: 'all', label: L('All Records', 'সব রেকর্ড'), count: totalRecords },
+    { id: 'A', label: L('A (IPv4)', 'A (IPv4)'), count: dnsData.a.length },
+    { id: 'AAAA', label: L('AAAA (IPv6)', 'AAAA (IPv6)'), count: dnsData.aaaa.length },
+    { id: 'MX', label: L('MX (Mail)', 'MX (মেইল)'), count: dnsData.mx.length },
+    { id: 'NS', label: L('NS (Nameservers)', 'NS (নেমসার্ভার)'), count: dnsData.ns.length },
     { id: 'TXT', label: 'TXT', count: dnsData.txt.length },
     { id: 'CNAME', label: 'CNAME', count: dnsData.cname.length },
     { id: 'SOA', label: 'SOA', count: dnsData.soa?.length || 0 },
@@ -98,7 +102,7 @@ export function DomainDNSCard({
     ? [
         { label: 'SPF', item: dnsData.security.spf },
         { label: 'DMARC', item: dnsData.security.dmarc },
-        { label: 'DKIM (common selectors checked)', item: dnsData.security.dkim },
+        { label: L('DKIM (common selectors checked)', 'DKIM (সাধারণ সিলেক্টর চেক করা)'), item: dnsData.security.dkim },
         { label: 'CAA', item: dnsData.security.caa },
       ]
     : [];
@@ -125,25 +129,25 @@ export function DomainDNSCard({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-mono tracking-tight">
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-mono tracking-tight break-all">
                 {dnsData.domain}
               </h2>
               {dnsData.httpStatus?.online && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  Online
+                  {L('Online', 'অনলাইন')}
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
               <span className="flex items-center gap-1">
                 <Server className="h-3.5 w-3.5 text-blue-600" />
-                Primary IP: <b className="font-mono text-slate-800">{primaryIP}</b>
+                {L('Primary IP', 'প্রধান IP')}: <b className="font-mono text-slate-800">{primaryIP}</b>
               </span>
               {dnsData.httpStatus && (
                 <span className="flex items-center gap-1">
                   <Activity className="h-3.5 w-3.5 text-emerald-600" />
-                  {dnsData.httpStatus.protocol} Latency: <b className="font-mono text-emerald-700">{dnsData.httpStatus.latencyMs}ms</b>
+                  {dnsData.httpStatus.protocol} {L('Latency', 'লেটেন্সি')}: <b className="font-mono text-emerald-700">{dnsData.httpStatus.latencyMs}ms</b>
                 </span>
               )}
             </div>
@@ -156,10 +160,10 @@ export function DomainDNSCard({
             id="copy-zone-file-btn"
             onClick={handleCopyZoneFile}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
-            title="Copy formatted DNS records"
+            title={L('Copy formatted DNS records', 'সাজানো DNS রেকর্ড কপি করুন')}
           >
             {copiedZone ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
-            <span>{copiedZone ? 'Zone Copied!' : 'Copy DNS Zone'}</span>
+            <span>{copiedZone ? L('Zone Copied!', 'জোন কপি হয়েছে!') : L('Copy DNS Zone', 'DNS জোন কপি')}</span>
           </button>
 
           <a
@@ -168,7 +172,7 @@ export function DomainDNSCard({
             rel="noopener noreferrer"
             className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors"
           >
-            <span>Visit Site</span>
+            <span>{L('Visit Site', 'সাইটে যান')}</span>
             <ExternalLink className="h-3.5 w-3.5 text-white/80" />
           </a>
         </div>
@@ -200,28 +204,33 @@ export function DomainDNSCard({
       <div className="p-5 sm:p-6 space-y-4">
         {totalRecords === 0 ? (
           <div className="py-8 text-center text-slate-500 text-xs">
-            No DNS records could be discovered for {dnsData.domain}.
+            {L('No DNS records could be discovered for', 'কোনো DNS রেকর্ড পাওয়া যায়নি:')} {dnsData.domain}.
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3">
+            {activeTab !== 'all' && (tabs.find((t) => t.id === activeTab)?.count || 0) === 0 && (
+              <div className="py-8 text-center text-slate-500 text-xs">
+                {L(`No ${activeTab} records for`, `${activeTab} রেকর্ড নেই:`)} {dnsData.domain}.
+              </div>
+            )}
             {/* A Records */}
             {(activeTab === 'all' || activeTab === 'A') && dnsData.a.length > 0 && (
               <div className="space-y-1.5">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 text-[10px] font-mono">A</span>
-                  IPv4 Addresses ({dnsData.a.length})
+                  {L('IPv4 Addresses', 'IPv4 ঠিকানা')} ({dnsData.a.length})
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {dnsData.a.map((ip, idx) => (
                     <div 
-                      key={ip}
+                      key={`${ip}-${idx}`}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2 transition-colors"
                     >
                       <div className="flex items-center gap-2 font-mono text-sm font-semibold text-slate-800">
                         <span>{ip}</span>
                         {ip === primaryIP && (
                           <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-sans font-medium">
-                            Active
+                            {L('Active', 'সক্রিয়')}
                           </span>
                         )}
                       </div>
@@ -229,7 +238,7 @@ export function DomainDNSCard({
                         <button
                           onClick={() => handleCopy(ip, `a-${idx}`)}
                           className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
-                          title="Copy IP"
+                          title={L('Copy IP', 'IP কপি করুন')} aria-label={L('Copy IP', 'IP কপি করুন')}
                         >
                           {copiedKey === `a-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
@@ -237,7 +246,7 @@ export function DomainDNSCard({
                           <button
                             onClick={() => onSelectIP(ip)}
                             className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 border border-transparent hover:border-blue-200 transition-all cursor-pointer"
-                            title="Inspect this IP"
+                            title={L('Inspect this IP', 'এই IP পরীক্ষা করুন')} aria-label={L('Inspect this IP', 'এই IP পরীক্ষা করুন')}
                           >
                             <ArrowRight className="h-3.5 w-3.5" />
                           </button>
@@ -254,19 +263,19 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-mono">AAAA</span>
-                  IPv6 Addresses ({dnsData.aaaa.length})
+                  {L('IPv6 Addresses', 'IPv6 ঠিকানা')} ({dnsData.aaaa.length})
                 </span>
                 <div className="grid grid-cols-1 gap-2">
                   {dnsData.aaaa.map((ip, idx) => (
                     <div 
-                      key={ip}
+                      key={`${ip}-${idx}`}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2 font-mono text-xs text-slate-800 break-all"
                     >
                       <span>{ip}</span>
                       <button
                         onClick={() => handleCopy(ip, `aaaa-${idx}`)}
                         className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
-                        title="Copy IPv6"
+                        title={L('Copy IPv6', 'IPv6 কপি করুন')} aria-label={L('Copy IPv6', 'IPv6 কপি করুন')}
                       >
                         {copiedKey === `aaaa-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -281,7 +290,7 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-mono">MX</span>
-                  Mail Exchange Servers ({dnsData.mx.length})
+                  {L('Mail Exchange Servers', 'মেইল এক্সচেঞ্জ সার্ভার')} ({dnsData.mx.length})
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {dnsData.mx.map((m, idx) => (
@@ -297,7 +306,7 @@ export function DomainDNSCard({
                           </span>
                           {m.priority !== undefined && (
                             <span className="text-[10px] text-slate-500">
-                              Priority: <b className="text-amber-700">{m.priority}</b>
+                              {L('Priority', 'অগ্রাধিকার')}: <b className="text-amber-700">{m.priority}</b>
                             </span>
                           )}
                         </div>
@@ -305,7 +314,7 @@ export function DomainDNSCard({
                       <button
                         onClick={() => handleCopy(m.host, `mx-${idx}`)}
                         className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
-                        title="Copy Mail Server"
+                        title={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')} aria-label={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')}
                       >
                         {copiedKey === `mx-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -320,7 +329,7 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-mono">NS</span>
-                  Authoritative Nameservers ({dnsData.ns.length})
+                  {L('Authoritative Nameservers', 'অথরিটেটিভ নেমসার্ভার')} ({dnsData.ns.length})
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {dnsData.ns.map((ns, idx) => (
@@ -335,7 +344,7 @@ export function DomainDNSCard({
                       <button
                         onClick={() => handleCopy(ns, `ns-${idx}`)}
                         className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
-                        title="Copy Nameserver"
+                        title={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')} aria-label={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')}
                       >
                         {copiedKey === `ns-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -350,7 +359,7 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 text-[10px] font-mono">TXT</span>
-                  TXT Records / Verification ({dnsData.txt.length})
+                  {L('TXT Records / Verification', 'TXT রেকর্ড / যাচাই')} ({dnsData.txt.length})
                 </span>
                 <div className="space-y-2">
                   {dnsData.txt.map((txt, idx) => (
@@ -362,7 +371,7 @@ export function DomainDNSCard({
                       <button
                         onClick={() => handleCopy(txt, `txt-${idx}`)}
                         className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0 mt-0.5"
-                        title="Copy TXT record"
+                        title={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')} aria-label={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')}
                       >
                         {copiedKey === `txt-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -377,7 +386,7 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-mono">CNAME</span>
-                  Canonical Aliases ({dnsData.cname.length})
+                  {L('Canonical Aliases', 'ক্যানোনিকাল অ্যালিয়াস')} ({dnsData.cname.length})
                 </span>
                 <div className="space-y-2">
                   {dnsData.cname.map((alias, idx) => (
@@ -389,7 +398,7 @@ export function DomainDNSCard({
                       <button
                         onClick={() => handleCopy(alias, `cname-${idx}`)}
                         className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
-                        title="Copy alias"
+                        title={L('Copy alias', 'অ্যালিয়াস কপি করুন')} aria-label={L('Copy alias', 'অ্যালিয়াস কপি করুন')}
                       >
                         {copiedKey === `cname-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                       </button>
@@ -404,11 +413,11 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-mono">SOA</span>
-                  Start of Authority ({dnsData.soa!.length})
+                  {L('Start of Authority', 'স্টার্ট অব অথরিটি')} ({dnsData.soa!.length})
                 </span>
                 {dnsData.soa!.map((r, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
-                    <div>Primary NS: <b>{r.mname}</b> · Admin: {r.rname}</div>
+                    <div>{L('Primary NS', 'প্রধান NS')}: <b>{r.mname}</b> · {L('Admin', 'অ্যাডমিন')}: {r.rname}</div>
                     <div className="text-slate-500 mt-1">Serial {r.serial ?? '—'} · Refresh {r.refresh ?? '—'}s · Retry {r.retry ?? '—'}s · Expire {r.expire ?? '—'}s · Minimum TTL {r.minimum ?? '—'}s</div>
                   </div>
                 ))}
@@ -420,11 +429,11 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-mono">SRV</span>
-                  Service Records ({dnsData.srv!.length})
+                  {L('Service Records', 'সার্ভিস রেকর্ড')} ({dnsData.srv!.length})
                 </span>
                 {dnsData.srv!.map((r, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
-                    {r.target}:{r.port ?? '—'} <span className="text-slate-500">(priority {r.priority ?? '—'}, weight {r.weight ?? '—'})</span>
+                    {r.target}:{r.port ?? '—'} <span className="text-slate-500">({L('priority', 'অগ্রাধিকার')} {r.priority ?? '—'}, {L('weight', 'ওজন')} {r.weight ?? '—'})</span>
                   </div>
                 ))}
               </div>
@@ -435,7 +444,7 @@ export function DomainDNSCard({
               <div className="space-y-1.5 pt-2">
                 <span className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
                   <span className="px-1.5 py-0.5 rounded bg-cyan-100 text-cyan-800 text-[10px] font-mono">CAA</span>
-                  Certificate Authority Authorization ({dnsData.caa!.length})
+                  {L('Certificate Authority Authorization', 'সার্টিফিকেট অথরিটি অনুমোদন')} ({dnsData.caa!.length})
                 </span>
                 {dnsData.caa!.map((r, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
@@ -451,7 +460,7 @@ export function DomainDNSCard({
         {securityItems.length > 0 && (
           <div className="mt-5 pt-4 border-t border-slate-100">
             <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5 mb-2.5">
-              <ShieldCheck className="h-4 w-4 text-emerald-600" /> Email &amp; Issuance Security
+              <ShieldCheck className="h-4 w-4 text-emerald-600" /> {L('Email & Issuance Security', 'ইমেইল ও ইস্যু নিরাপত্তা')}
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {securityItems.map(({ label, item }) => (
@@ -465,7 +474,7 @@ export function DomainDNSCard({
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-rose-100 text-rose-800'
                     }`}>
-                      {item.status === 'pass' ? 'Pass' : item.status === 'warn' ? 'Warning' : 'Missing'}
+                      {item.status === 'pass' ? L('Pass', 'পাস') : item.status === 'warn' ? L('Warning', 'সতর্কতা') : L('Missing', 'নেই')}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">{item.detail}</p>

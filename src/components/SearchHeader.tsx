@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check } from 'lucide-react';
 import { buildShareUrl } from '../services/proLogic';
-import { t, type Lang } from '../i18n';
+import { pick, t, type Lang } from '../i18n';
 import { SearchHistoryItem } from '../types';
 
 interface SearchHeaderProps {
@@ -15,12 +15,12 @@ interface SearchHeaderProps {
 }
 
 const PRESETS = [
-  { label: 'Google', query: 'google.com', desc: 'Domain Lookup' },
-  { label: 'Cloudflare', query: '1.1.1.1', desc: 'Fast DNS' },
-  { label: 'Google DNS', query: '8.8.8.8', desc: 'Global Anycast' },
-  { label: 'My Domain', query: 'bdhyperashraf71.me', desc: 'Custom Domain' },
-  { label: 'Cloudflare Edge', query: 'cloudflare.com', desc: 'Domain Lookup' },
-  { label: 'Quad9', query: '9.9.9.9', desc: 'Secured Anycast' },
+  { label: 'Google', query: 'google.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
+  { label: 'Cloudflare', query: '1.1.1.1', desc: 'Fast DNS', descBn: 'দ্রুত DNS' },
+  { label: 'Google DNS', query: '8.8.8.8', desc: 'Global Anycast', descBn: 'গ্লোবাল Anycast' },
+  { label: 'My Domain', query: 'bdhyperashraf71.me', desc: 'Custom Domain', descBn: 'কাস্টম ডোমেইন' },
+  { label: 'Cloudflare Edge', query: 'cloudflare.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
+  { label: 'Quad9', query: '9.9.9.9', desc: 'Secured Anycast', descBn: 'নিরাপদ Anycast' },
 ];
 
 export function SearchHeader({
@@ -37,14 +37,19 @@ export function SearchHeader({
 
   // Keep the input in sync when a lookup comes from a shared link / preset / history.
   useEffect(() => {
-    if (currentQuery) setInputVal(currentQuery);
+    setInputVal(currentQuery || '');
   }, [currentQuery]);
+
+  useEffect(() => {
+    if (!linkCopied) return;
+    const timer = setTimeout(() => setLinkCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [linkCopied]);
 
   const handleCopyShareLink = async () => {
     try {
       await navigator.clipboard.writeText(buildShareUrl(window.location.href, currentQuery || inputVal.trim()));
       setLinkCopied(true);
-      setTimeout(() => setLinkCopied(false), 2000);
     } catch {
       // clipboard unavailable
     }
@@ -62,7 +67,7 @@ export function SearchHeader({
   };
 
   return (
-    <div className="w-full space-y-3">
+    <div className="no-print w-full space-y-3">
       {/* Search Input Bar */}
       <form onSubmit={handleSubmit} className="relative flex items-center w-full">
         <div className="relative flex-1 flex items-center">
@@ -75,14 +80,19 @@ export function SearchHeader({
             value={inputVal}
             onChange={(e) => setInputVal(e.target.value)}
             placeholder={t(lang, 'searchPlaceholder')}
-            className="w-full pl-11 pr-24 py-3.5 bg-white hover:border-slate-300 text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 shadow-sm outline-none transition-all font-mono"
+            aria-label={t(lang, 'searchPlaceholder')}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className="w-full pl-11 pr-10 py-3.5 bg-white hover:border-slate-300 text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 shadow-sm outline-none transition-all font-mono"
           />
           {inputVal && (
             <button
               type="button"
               onClick={() => setInputVal('')}
-              className="absolute right-28 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-              title="Clear input"
+              className="absolute right-2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              title={pick(lang, 'Clear input', 'ইনপুট মুছুন')}
+              aria-label={pick(lang, 'Clear input', 'ইনপুট মুছুন')}
             >
               <X className="h-4 w-4" />
             </button>
@@ -110,7 +120,7 @@ export function SearchHeader({
               type="button"
               onClick={handleCopyShareLink}
               className="px-3 sm:px-4 py-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs sm:text-sm font-medium transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-              title="Copy a shareable link to this lookup"
+              title={pick(lang, 'Copy a shareable link to this lookup', 'এই খোঁজের শেয়ারযোগ্য লিংক কপি করুন')}
             >
               {linkCopied ? <Check className="h-4 w-4 text-emerald-600" /> : <Link2 className="h-4 w-4 text-emerald-600" />}
               <span className="hidden md:inline">{linkCopied ? t(lang, 'copied') : t(lang, 'share')}</span>
@@ -126,7 +136,7 @@ export function SearchHeader({
                 onResetMyIP();
               }}
               className="px-3 sm:px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm font-medium transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
-              title="Back to my live IP address"
+              title={pick(lang, 'Back to my live IP address', 'আমার লাইভ IP ঠিকানায় ফিরুন')}
             >
               <RotateCcw className="h-4 w-4 text-slate-500" />
               <span className="hidden md:inline">{t(lang, 'myIp')}</span>
@@ -139,7 +149,7 @@ export function SearchHeader({
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1">
         <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1">
           <Compass className="h-3.5 w-3.5 text-blue-600" />
-          Presets:
+          {pick(lang, 'Presets:', 'প্রিসেট:')}
         </span>
         {PRESETS.map((preset) => (
           <button
@@ -147,7 +157,7 @@ export function SearchHeader({
             id={`preset-btn-${preset.query.replace(/[:.]/g, '-')}`}
             onClick={() => handlePreset(preset.query)}
             className="text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
-            title={`${preset.label} - ${preset.desc}`}
+            title={`${preset.label} - ${lang === 'bn' ? preset.descBn : preset.desc}`}
           >
             <span className="font-semibold text-slate-800">{preset.label}</span>
             <span className="text-[11px] font-mono text-slate-500">{preset.query}</span>
@@ -160,7 +170,7 @@ export function SearchHeader({
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1 border-t border-slate-200 text-xs text-slate-500">
           <div className="flex items-center gap-1 text-slate-400">
             <History className="h-3.5 w-3.5 text-slate-400" />
-            <span>Recent:</span>
+            <span>{pick(lang, 'Recent:', 'সাম্প্রতিক:')}</span>
           </div>
           {searchHistory.slice(0, 5).map((item, idx) => (
             <button
@@ -177,7 +187,7 @@ export function SearchHeader({
             onClick={onClearHistory}
             className="text-[11px] text-slate-400 hover:text-rose-600 transition-colors cursor-pointer ml-auto"
           >
-            Clear history
+            {pick(lang, 'Clear history', 'ইতিহাস মুছুন')}
           </button>
         </div>
       )}

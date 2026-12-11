@@ -81,13 +81,69 @@ html[lang='bn'] body {
   font-family: 'Hind Siliguri', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
+/* Dark gaps: hover states, tinted chips, accent text, leaflet controls */
+html.dark .hover\:text-slate-800:hover, html.dark .hover\:text-slate-900:hover,
+html.dark .hover\:text-slate-700:hover, html.dark .hover\:text-slate-600:hover { color: #f1f5f9 !important; }
+html.dark .hover\:bg-white:hover { background-color: #1e293b !important; }
+html.dark .hover\:bg-slate-100\/80:hover, html.dark .hover\:bg-blue-50:hover,
+html.dark .hover\:bg-blue-50\/60:hover, html.dark .hover\:bg-emerald-100:hover { background-color: #1e3a5f !important; }
+html.dark .bg-blue-100, html.dark .bg-blue-100\/70 { background-color: #172554 !important; }
+html.dark .bg-emerald-100 { background-color: #022c22 !important; }
+html.dark .bg-amber-100 { background-color: #451a03 !important; }
+html.dark .bg-rose-100 { background-color: #4c0519 !important; }
+html.dark .bg-purple-100 { background-color: #3b0764 !important; }
+html.dark .bg-indigo-100 { background-color: #1e1b4b !important; }
+html.dark .bg-teal-100 { background-color: #042f2e !important; }
+html.dark .bg-cyan-100 { background-color: #083344 !important; }
+html.dark .bg-orange-50 { background-color: #431407 !important; }
+html.dark .text-blue-600, html.dark .text-blue-700 { color: #60a5fa !important; }
+html.dark .text-emerald-600 { color: #34d399 !important; }
+html.dark .text-amber-600, html.dark .text-amber-700 { color: #fbbf24 !important; }
+html.dark .text-rose-600 { color: #fb7185 !important; }
+html.dark .text-purple-600 { color: #c084fc !important; }
+html.dark .text-indigo-600 { color: #818cf8 !important; }
+html.dark .text-teal-600 { color: #2dd4bf !important; }
+html.dark .border-blue-200, html.dark .border-emerald-200, html.dark .border-amber-200,
+html.dark .border-rose-200, html.dark .border-purple-200, html.dark .border-indigo-200,
+html.dark .border-orange-200 { border-color: #334155 !important; }
+html.dark .leaflet-control-zoom { border-color: #334155 !important; }
+html.dark .leaflet-control-zoom a {
+  background-color: #1e293b !important; color: #e2e8f0 !important; border-bottom-color: #334155 !important;
+}
+html.dark .leaflet-control-attribution { background: rgba(15,23,42,.85) !important; color: #94a3b8 !important; }
+html.dark .leaflet-control-attribution a { color: #60a5fa !important; }
+html.dark { color-scheme: dark; }
+
 /* ---- Print / Save PDF report ---- */
 @media print {
-  header, footer, .no-print { display: none !important; }
-  body { background: #fff !important; }
+  @page { margin: 12mm; }
+  header, footer, .no-print, button, input, textarea, select,
+  .leaflet-control-container { display: none !important; }
+  body { background: #fff !important; color: #0f172a !important; }
   main { max-width: 100% !important; padding: 0 !important; }
-  section, .rounded-2xl { break-inside: avoid; box-shadow: none !important; }
-  html.dark body { background: #fff; color: #0f172a; }
+  section, .rounded-2xl { box-shadow: none !important; }
+  .overflow-x-auto { overflow: visible !important; }
+  table { font-size: 10px !important; }
+  /* Neutralise the dark-mode remap layer so dark users get a readable report */
+  html.dark body { background: #fff !important; color: #0f172a !important; }
+  html.dark .bg-white, html.dark .bg-white\/95, html.dark .bg-slate-50,
+  html.dark .bg-slate-50\/70, html.dark .bg-slate-50\/80, html.dark .bg-slate-100,
+  html.dark .bg-slate-100\/80, html.dark .bg-slate-200, html.dark .bg-blue-50,
+  html.dark .bg-emerald-50, html.dark .bg-amber-50, html.dark .bg-rose-50,
+  html.dark .bg-indigo-50, html.dark .bg-purple-50, html.dark .bg-orange-50,
+  html.dark .bg-blue-100, html.dark .bg-emerald-100, html.dark .bg-amber-100,
+  html.dark .bg-rose-100 { background-color: #fff !important; }
+  html.dark .text-slate-900, html.dark .text-slate-800, html.dark .text-slate-700,
+  html.dark .text-slate-600 { color: #0f172a !important; }
+  html.dark .text-slate-500, html.dark .text-slate-400 { color: #475569 !important; }
+  html.dark .border-slate-200, html.dark .border-slate-100, html.dark .border-slate-300 {
+    border-color: #cbd5e1 !important;
+  }
+  html.dark .leaflet-tile-pane { filter: none !important; }
+  html.dark .leaflet-container { background: #f8fafc !important; }
+  html.dark .leaflet-popup-content-wrapper, html.dark .leaflet-popup-tip {
+    background: #fff !important; color: #0f172a !important;
+  }
 }
 .print-only { display: none; }
-@media print { .print-only { display: block; } }
+@media print { .print-only { display: block; margin-bottom: 16px; } }

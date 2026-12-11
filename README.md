@@ -94,7 +94,7 @@ src/
 
 ## Deployment
 
-Pushes to `main` automatically run the workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). The workflow installs dependencies, runs the Vite production build, uploads `dist/`, and deploys to GitHub Pages.
+Pushes to `main` automatically run the workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). The workflow installs dependencies with `npm ci`, runs the typecheck and logic tests, runs the Vite production build, uploads `dist/`, and deploys to GitHub Pages.
 
 The production site uses the custom domain [ip-checker.bdhyperashraf71.me](https://ip-checker.bdhyperashraf71.me/), configured through [`public/CNAME`](public/CNAME).
 
@@ -103,6 +103,11 @@ The production site uses the custom domain [ip-checker.bdhyperashraf71.me](https
 Honest limits: SSL and subdomain data come from public certificate-transparency logs (browsers cannot read a live certificate, and CT subdomains are not exhaustive); DKIM is checked only for common selectors, so a custom selector can exist unseen; the email score is a heuristic; port scanning and uptime monitoring need a server and are not offered.
 
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
+
+## Changelog
+
+- **v2.1.0** — Bug-fix pass: search race conditions and stale card results fixed; corrupt saved history no longer breaks the page; SSL card only shows certificates that actually cover the searched domain; revoked DKIM keys and `?all` SPF no longer pass; propagation no longer reports 100% when no records exist; bulk-check cancel now stops immediately and CSV export is formula-injection safe; dark-mode printing produces a readable report with controls hidden; Bangla mode now covers card body labels, buttons and titles (not only headings); service worker precaches the app bundle for first-visit offline use; map code is lazy-loaded; invalid IPs/domains are rejected with a clear message instead of being sent to the APIs; a failed lookup can no longer silently show the visitor's own IP as the result.
+- **v2.0.0** — WHOIS/RDAP, SSL (CT logs), DNS security (SPF/DMARC/DKIM/CAA/SOA/SRV), shareable `?q=` links, compare, DNS propagation, subdomain finder, email score, IPv6/WebRTC leak check, bulk check, dark mode, Bangla/English UI, PWA, print/PDF report.
 
 ## License
 

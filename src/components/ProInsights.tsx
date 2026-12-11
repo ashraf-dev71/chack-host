@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarClock, Lock, ScrollText, ShieldCheck } from 'lucide-react';
 import type { RdapInfo, SslInfo } from '../types';
 import { fetchRdap, fetchSslInfo } from '../services/proService';
-import { t, type Lang } from '../i18n';
+import { pick, t, type Lang } from '../i18n';
 
 interface ProInsightsProps {
   /** Domain when a domain was searched, otherwise the IP being shown. */
@@ -32,9 +32,9 @@ function Row({ label, value }: { label: string; value?: string | null }) {
   );
 }
 
-function Skeleton() {
+function Skeleton({ lang = 'en' }: { lang?: Lang }) {
   return (
-    <div className="animate-pulse space-y-2 py-1" aria-label="Loading">
+    <div className="animate-pulse space-y-2 py-1" aria-label={pick(lang, 'Loading', 'লোড হচ্ছে')}>
       <div className="h-3.5 bg-slate-100 rounded w-3/4" />
       <div className="h-3.5 bg-slate-100 rounded w-1/2" />
       <div className="h-3.5 bg-slate-100 rounded w-2/3" />
@@ -44,6 +44,7 @@ function Skeleton() {
 }
 
 export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const [rdap, setRdap] = useState<LoadState<RdapInfo>>({ status: 'loading' });
   const [ssl, setSsl] = useState<LoadState<SslInfo>>({ status: 'loading' });
 
@@ -86,7 +87,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
           <span className="font-mono text-xs font-medium text-slate-500 break-all">{target}</span>
         </h2>
         <div className="mt-3">
-          {rdap.status === 'loading' && <Skeleton />}
+          {rdap.status === 'loading' && <Skeleton lang={lang} />}
           {rdap.status === 'error' && (
             <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" /> {rdap.message}
@@ -94,16 +95,16 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
           )}
           {rdap.status === 'ok' && rdap.data.kind === 'domain' && (
             <>
-              <Row label="Registrar" value={rdap.data.registrar} />
-              <Row label="Registered" value={fmtDate(rdap.data.registeredAt)} />
-              <Row label="Expires" value={fmtDate(rdap.data.expiresAt)} />
-              <Row label="Last changed" value={fmtDate(rdap.data.lastChangedAt)} />
+              <Row label={L('Registrar', 'রেজিস্ট্রার')} value={rdap.data.registrar} />
+              <Row label={L('Registered', 'নিবন্ধিত')} value={fmtDate(rdap.data.registeredAt)} />
+              <Row label={L('Expires', 'মেয়াদ শেষ')} value={fmtDate(rdap.data.expiresAt)} />
+              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={fmtDate(rdap.data.lastChangedAt)} />
               <Row
                 label="DNSSEC"
-                value={rdap.data.dnssec === null || rdap.data.dnssec === undefined ? 'Not reported' : rdap.data.dnssec ? 'Signed' : 'Not signed'}
+                value={rdap.data.dnssec === null || rdap.data.dnssec === undefined ? L('Not reported', 'জানানো হয়নি') : rdap.data.dnssec ? L('Signed', 'স্বাক্ষরিত') : L('Not signed', 'স্বাক্ষরিত নয়')}
               />
-              <Row label="Status" value={rdap.data.status.join(', ') || undefined} />
-              <Row label="Nameservers" value={rdap.data.nameservers.join(', ') || undefined} />
+              <Row label={L('Status', 'অবস্থা')} value={rdap.data.status.join(', ') || undefined} />
+              <Row label={L('Nameservers', 'নেমসার্ভার')} value={rdap.data.nameservers.join(', ') || undefined} />
               {rdap.data.daysToExpiry !== null && rdap.data.daysToExpiry !== undefined && (
                 <p
                   className={`mt-3 text-xs font-semibold rounded-lg p-2.5 flex items-center gap-2 ${
@@ -114,25 +115,25 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
                 >
                   <CalendarClock className="h-4 w-4 shrink-0" />
                   {rdap.data.daysToExpiry < 0
-                    ? `Domain expired ${Math.abs(rdap.data.daysToExpiry)} days ago!`
-                    : `${rdap.data.daysToExpiry} days until expiry${expiryWarn ? ' — renew soon' : ''}`}
+                    ? (lang === 'bn' ? `ডোমেইনের মেয়াদ ${Math.abs(rdap.data.daysToExpiry)} দিন আগে শেষ হয়েছে!` : `Domain expired ${Math.abs(rdap.data.daysToExpiry)} days ago!`)
+                    : (lang === 'bn' ? `মেয়াদ শেষ হতে ${rdap.data.daysToExpiry} দিন বাকি${expiryWarn ? ' — শীঘ্রই নবায়ন করুন' : ''}` : `${rdap.data.daysToExpiry} days until expiry${expiryWarn ? ' — renew soon' : ''}`)}
                 </p>
               )}
             </>
           )}
           {rdap.status === 'ok' && rdap.data.kind === 'ip' && (
             <>
-              <Row label="Network" value={rdap.data.name} />
-              <Row label="Handle" value={rdap.data.handle} />
-              <Row label="Range" value={rdap.data.networkRange} />
-              <Row label="Organization" value={rdap.data.registrantOrg} />
-              <Row label="Country" value={rdap.data.country} />
-              <Row label="Registered" value={fmtDate(rdap.data.registeredAt)} />
-              <Row label="Last changed" value={fmtDate(rdap.data.lastChangedAt)} />
-              <Row label="Status" value={rdap.data.status.join(', ') || undefined} />
+              <Row label={L('Network', 'নেটওয়ার্ক')} value={rdap.data.name} />
+              <Row label={L('Handle', 'হ্যান্ডল')} value={rdap.data.handle} />
+              <Row label={L('Range', 'রেঞ্জ')} value={rdap.data.networkRange} />
+              <Row label={L('Organization', 'প্রতিষ্ঠান')} value={rdap.data.registrantOrg} />
+              <Row label={L('Country', 'দেশ')} value={rdap.data.country} />
+              <Row label={L('Registered', 'নিবন্ধিত')} value={fmtDate(rdap.data.registeredAt)} />
+              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={fmtDate(rdap.data.lastChangedAt)} />
+              <Row label={L('Status', 'অবস্থা')} value={rdap.data.status.join(', ') || undefined} />
             </>
           )}
-          <p className="text-[11px] text-slate-400 mt-3">Source: RDAP via rdap.org (registry data).</p>
+          <p className="text-[11px] text-slate-400 mt-3">{L('Source: RDAP via rdap.org (registry data).', 'উৎস: rdap.org হয়ে RDAP (রেজিস্ট্রি ডেটা)।')}</p>
         </div>
       </section>
 
@@ -146,10 +147,10 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
         <div className="mt-3">
           {!isDomain && (
             <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-3">
-              SSL certificates belong to domain names. Search a domain (e.g. google.com) to see its certificate.
+              {L('SSL certificates belong to domain names. Search a domain (e.g. google.com) to see its certificate.', 'SSL সার্টিফিকেট ডোমেইন নামের জন্য হয়। সার্টিফিকেট দেখতে ডোমেইন খুঁজুন (যেমন google.com)।')}
             </p>
           )}
-          {isDomain && ssl.status === 'loading' && <Skeleton />}
+          {isDomain && ssl.status === 'loading' && <Skeleton lang={lang} />}
           {isDomain && ssl.status === 'error' && (
             <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" /> {ssl.message}
@@ -157,11 +158,11 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
           )}
           {isDomain && ssl.status === 'ok' && (
             <>
-              <Row label="Issuer" value={ssl.data.issuer} />
-              <Row label="Valid from" value={fmtDate(ssl.data.notBefore)} />
-              <Row label="Valid until" value={fmtDate(ssl.data.notAfter)} />
+              <Row label={L('Issuer', 'ইস্যুকারী')} value={ssl.data.issuer} />
+              <Row label={L('Valid from', 'কার্যকর শুরু')} value={fmtDate(ssl.data.notBefore)} />
+              <Row label={L('Valid until', 'কার্যকর শেষ')} value={fmtDate(ssl.data.notAfter)} />
               <Row
-                label="Covers"
+                label={L('Covers', 'কভার করে')}
                 value={
                   ssl.data.dnsNames.length > 6
                     ? `${ssl.data.dnsNames.slice(0, 6).join(', ')} +${ssl.data.dnsNames.length - 6} more`
@@ -179,14 +180,13 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 {ssl.data.state === 'expired'
-                  ? `Newest logged certificate expired ${Math.abs(ssl.data.daysRemaining)} days ago.`
+                  ? (lang === 'bn' ? `সর্বশেষ লগ করা সার্টিফিকেটের মেয়াদ ${Math.abs(ssl.data.daysRemaining)} দিন আগে শেষ হয়েছে।` : `Newest logged certificate expired ${Math.abs(ssl.data.daysRemaining)} days ago.`)
                   : ssl.data.state === 'not-yet-valid'
-                    ? 'Newest logged certificate is not valid yet.'
-                    : `${ssl.data.daysRemaining} days remaining${ssl.data.state === 'expiring-soon' ? ' — expiring soon' : ''}`}
+                    ? L('Newest logged certificate is not valid yet.', 'সর্বশেষ লগ করা সার্টিফিকেট এখনো কার্যকর হয়নি।')
+                    : (lang === 'bn' ? `${ssl.data.daysRemaining} দিন বাকি${ssl.data.state === 'expiring-soon' ? ' — শীঘ্রই মেয়াদ শেষ' : ''}` : `${ssl.data.daysRemaining} days remaining${ssl.data.state === 'expiring-soon' ? ' — expiring soon' : ''}`)}
               </p>
               <p className="text-[11px] text-slate-400 mt-3">
-                Source: {ssl.data.source}. Browsers cannot read a site's live certificate, so this is the newest
-                publicly logged certificate for the domain.
+                {L('Source', 'উৎস')}: {ssl.data.source}. {L("Browsers cannot read a site's live certificate, so this is the newest publicly logged certificate for the domain.", 'ব্রাউজার সাইটের লাইভ সার্টিফিকেট পড়তে পারে না, তাই এটি ডোমেইনের সর্বশেষ প্রকাশ্যে লগ করা সার্টিফিকেট।')}
               </p>
             </>
           )}

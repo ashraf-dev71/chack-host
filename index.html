@@ -4,30 +4,37 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#2563eb" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <script>
       // Apply saved theme/language before first paint (no flash of wrong theme).
+      var theme = 'system';
       try {
-        var theme = localStorage.getItem('checkhost_theme');
-        var dark = theme === 'dark' || ((theme === 'system' || !theme) &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) document.documentElement.classList.add('dark');
-        var lang = localStorage.getItem('checkhost_lang') ||
-          ((navigator.language || '').toLowerCase().startsWith('bn') ? 'bn' : 'en');
-        document.documentElement.lang = lang;
+        var savedTheme = localStorage.getItem('checkhost_theme');
+        if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') theme = savedTheme;
       } catch (e) {}
+      var dark = theme === 'dark' ||
+        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (dark) document.documentElement.classList.add('dark');
+      var lang = (navigator.language || '').toLowerCase().startsWith('bn') ? 'bn' : 'en';
+      try {
+        var savedLang = localStorage.getItem('checkhost_lang');
+        if (savedLang === 'en' || savedLang === 'bn') lang = savedLang;
+      } catch (e) {}
+      document.documentElement.lang = lang;
     </script>
     <title>IP Checker & Geolocation</title>
     <meta name="description" content="Live IP address lookup, accurate geolocation, network diagnostics, Cloudflare edge trace, and interactive map." />
     <meta property="og:title" content="IP Checker & Geolocation" />
     <meta property="og:description" content="Live IP address lookup, accurate geolocation, network diagnostics, Cloudflare edge trace, and interactive map." />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
+    <meta property="og:url" content="https://ip-checker.bdhyperashraf71.me/" />
+    <link rel="canonical" href="https://ip-checker.bdhyperashraf71.me/" />
+    <meta name="twitter:card" content="summary" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
     <div id="root"></div>

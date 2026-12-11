@@ -10,12 +10,15 @@ import {
   Navigation 
 } from 'lucide-react';
 import { IPDetails } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface GeolocationDetailsProps {
   details: IPDetails;
+  lang?: Lang;
 }
 
-export function GeolocationDetails({ details }: GeolocationDetailsProps) {
+export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   // Live ticking clock for timezone
   const [localTime, setLocalTime] = useState<string>('');
 
@@ -24,7 +27,7 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
       try {
         if (details.timezone.id) {
           const now = new Date();
-          const formatter = new Intl.DateTimeFormat('en-US', {
+          const formatter = new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
             timeZone: details.timezone.id,
             hour: '2-digit',
             minute: '2-digit',
@@ -45,14 +48,14 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
-  }, [details.timezone.id, details.timezone.currentTime]);
+  }, [details.timezone.id, details.timezone.currentTime, lang]);
 
   const items = [
     {
       icon: Globe,
       iconColor: 'text-blue-600',
       iconBg: 'bg-blue-50',
-      label: 'Country & Code',
+      label: L('Country & Code', 'দেশ ও কোড'),
       val: (
         <span className="flex items-center gap-2">
           <span>{details.countryFlag}</span>
@@ -60,29 +63,29 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
           <span className="text-xs font-mono text-slate-500">({details.countryCode})</span>
         </span>
       ),
-      sub: details.continent ? `Continent: ${details.continent}` : undefined,
+      sub: details.continent ? `${L('Continent', 'মহাদেশ')}: ${details.continent}` : undefined,
     },
     {
       icon: Building2,
       iconColor: 'text-indigo-600',
       iconBg: 'bg-indigo-50',
-      label: 'City & Postal Code',
-      val: details.city || 'Unknown',
-      sub: details.postal ? `Postal Code: ${details.postal}` : 'Postal Code: Not specified',
+      label: L('City & Postal Code', 'শহর ও পোস্টাল কোড'),
+      val: details.city || L('Unknown', 'অজানা'),
+      sub: details.postal ? `${L('Postal Code', 'পোস্টাল কোড')}: ${details.postal}` : L('Postal Code: Not specified', 'পোস্টাল কোড: দেওয়া নেই'),
     },
     {
       icon: MapPinned,
       iconColor: 'text-emerald-600',
       iconBg: 'bg-emerald-50',
-      label: 'Region / State',
-      val: details.region || 'Unknown',
-      sub: details.regionCode ? `State Code: ${details.regionCode}` : undefined,
+      label: L('Region / State', 'অঞ্চল / রাজ্য'),
+      val: details.region || L('Unknown', 'অজানা'),
+      sub: details.regionCode ? `${L('State Code', 'রাজ্য কোড')}: ${details.regionCode}` : undefined,
     },
     {
       icon: Clock,
       iconColor: 'text-amber-600',
       iconBg: 'bg-amber-50',
-      label: 'Local Time & Zone',
+      label: L('Local Time & Zone', 'স্থানীয় সময় ও জোন'),
       val: localTime || details.timezone.id,
       sub: `${details.timezone.id} (${details.timezone.utc || 'UTC'})`,
     },
@@ -90,7 +93,7 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
       icon: Navigation,
       iconColor: 'text-purple-600',
       iconBg: 'bg-purple-50',
-      label: 'Coordinates',
+      label: L('Coordinates', 'স্থানাঙ্ক'),
       val: `${details.latitude.toFixed(5)}, ${details.longitude.toFixed(5)}`,
       sub: `Lat: ${details.latitude} • Lng: ${details.longitude}`,
       isMono: true,
@@ -99,25 +102,25 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
       icon: Phone,
       iconColor: 'text-rose-600',
       iconBg: 'bg-rose-50',
-      label: 'Calling Code & Capital',
+      label: L('Calling Code & Capital', 'কলিং কোড ও রাজধানী'),
       val: details.callingCode ? `+${details.callingCode}` : 'N/A',
-      sub: details.capital ? `Capital: ${details.capital}` : undefined,
+      sub: details.capital ? `${L('Capital', 'রাজধানী')}: ${details.capital}` : undefined,
     },
     {
       icon: Coins,
       iconColor: 'text-yellow-600',
       iconBg: 'bg-yellow-50',
-      label: 'Currency',
+      label: L('Currency', 'মুদ্রা'),
       val: details.currency ? `${details.currency.name} (${details.currency.code})` : 'N/A',
-      sub: details.currency?.symbol ? `Symbol: ${details.currency.symbol}` : undefined,
+      sub: details.currency?.symbol ? `${L('Symbol', 'প্রতীক')}: ${details.currency.symbol}` : undefined,
     },
     {
       icon: Compass,
       iconColor: 'text-blue-600',
       iconBg: 'bg-blue-50',
-      label: 'Continent & Area',
-      val: details.continent || 'Unknown',
-      sub: details.continentCode ? `Code: ${details.continentCode}` : undefined,
+      label: L('Continent & Area', 'মহাদেশ ও এলাকা'),
+      val: details.continent || L('Unknown', 'অজানা'),
+      sub: details.continentCode ? `${L('Code', 'কোড')}: ${details.continentCode}` : undefined,
     },
   ];
 
@@ -128,8 +131,8 @@ export function GeolocationDetails({ details }: GeolocationDetailsProps) {
           <Globe className="h-4 w-4" />
         </div>
         <div>
-          <h2 className="text-base sm:text-lg font-bold text-slate-800">Detailed Geolocation</h2>
-          <p className="text-xs text-slate-500">Comprehensive geographic and regional mapping</p>
+          <h2 className="text-base sm:text-lg font-bold text-slate-800">{L('Detailed Geolocation', 'বিস্তারিত জিওলোকেশন')}</h2>
+          <p className="text-xs text-slate-500">{L('Comprehensive geographic and regional mapping', 'সম্পূর্ণ ভৌগোলিক ও আঞ্চলিক ম্যাপিং')}</p>
         </div>
       </div>
 

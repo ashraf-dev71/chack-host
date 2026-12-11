@@ -11,12 +11,14 @@ import {
   ArrowUpRight 
 } from 'lucide-react';
 import { CloudflareTrace, LatencyTestResult } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface CloudflareEdgeCardProps {
   trace: CloudflareTrace | null;
   latency: LatencyTestResult;
   onRetest: () => void;
   isRetesting: boolean;
+  lang?: Lang;
 }
 
 export function CloudflareEdgeCard({
@@ -24,16 +26,18 @@ export function CloudflareEdgeCard({
   latency,
   onRetest,
   isRetesting,
+  lang = 'en',
 }: CloudflareEdgeCardProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const cfLatency = latency.cloudflareLatency;
   const googleLatency = latency.googleLatency;
 
   const getLatencyQuality = (ms: number | null) => {
-    if (ms === null) return { label: 'Unknown', color: 'text-slate-500', bg: 'bg-slate-100 border-slate-200' };
-    if (ms < 35) return { label: 'Ultra Fast', color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' };
-    if (ms < 85) return { label: 'Good', color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' };
-    if (ms < 160) return { label: 'Moderate', color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200' };
-    return { label: 'High Latency', color: 'text-rose-700', bg: 'bg-rose-50 border-rose-200' };
+    if (ms === null) return { label: L('Unknown', 'অজানা'), color: 'text-slate-500', bg: 'bg-slate-100 border-slate-200' };
+    if (ms < 35) return { label: L('Ultra Fast', 'অতি দ্রুত'), color: 'text-emerald-700', bg: 'bg-emerald-50 border-emerald-200' };
+    if (ms < 85) return { label: L('Good', 'ভালো'), color: 'text-blue-700', bg: 'bg-blue-50 border-blue-200' };
+    if (ms < 160) return { label: L('Moderate', 'মাঝারি'), color: 'text-amber-700', bg: 'bg-amber-50 border-amber-200' };
+    return { label: L('High Latency', 'বেশি লেটেন্সি'), color: 'text-rose-700', bg: 'bg-rose-50 border-rose-200' };
   };
 
   const cfQuality = getLatencyQuality(cfLatency);
@@ -48,12 +52,12 @@ export function CloudflareEdgeCard({
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-lg font-bold text-slate-800">Cloudflare Edge & Latency</h2>
+              <h2 className="text-base sm:text-lg font-bold text-slate-800">{L('Cloudflare Edge & Latency', 'Cloudflare Edge ও লেটেন্সি')}</h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
                 CDN-CGI Trace
               </span>
             </div>
-            <p className="text-xs text-slate-500">Direct edge server diagnostics, TLS negotiation, and live ping</p>
+            <p className="text-xs text-slate-500">{L('Direct edge server diagnostics, TLS negotiation, and live ping', 'সরাসরি edge সার্ভার ডায়াগনস্টিক্স, TLS নেগোসিয়েশন ও লাইভ পিং')}</p>
           </div>
         </div>
 
@@ -62,10 +66,10 @@ export function CloudflareEdgeCard({
           onClick={onRetest}
           disabled={isRetesting}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
-          title="Retest ping to edge nodes"
+          title={L('Retest ping to edge nodes', 'edge নোডে পিং আবার পরীক্ষা')}
         >
           <RefreshCw className={`h-3.5 w-3.5 text-blue-600 ${isRetesting ? 'animate-spin' : ''}`} />
-          <span>{isRetesting ? 'Testing...' : 'Retest Ping'}</span>
+          <span>{isRetesting ? L('Testing...', 'পরীক্ষা হচ্ছে...') : L('Retest Ping', 'পিং আবার পরীক্ষা')}</span>
         </button>
       </div>
 
@@ -107,7 +111,7 @@ export function CloudflareEdgeCard({
             />
           </div>
           <p className="text-[11px] text-slate-500 mt-2">
-            Round-trip delay to closest Cloudflare anycast node
+            {L('Round-trip delay to closest Cloudflare anycast node', 'নিকটতম Cloudflare anycast নোডে যাওয়া-আসার বিলম্ব')}
           </p>
         </div>
 
@@ -116,7 +120,7 @@ export function CloudflareEdgeCard({
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-blue-500"></span>
-              <span className="text-xs font-semibold text-slate-700">Google Public DNS (8.8.8.8)</span>
+              <span className="text-xs font-semibold text-slate-700">{L('Google Public DNS (8.8.8.8)', 'Google পাবলিক DNS (8.8.8.8)')}</span>
             </div>
             <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${googleQuality.bg} ${googleQuality.color}`}>
               {googleQuality.label}
@@ -146,7 +150,7 @@ export function CloudflareEdgeCard({
             />
           </div>
           <p className="text-[11px] text-slate-500 mt-2">
-            Round-trip delay to Google global DNS infrastructure
+            {L('Round-trip delay to Google global DNS infrastructure', 'Google গ্লোবাল DNS অবকাঠামোতে যাওয়া-আসার বিলম্ব')}
           </p>
         </div>
       </div>
@@ -156,26 +160,26 @@ export function CloudflareEdgeCard({
         <div className="mt-5 pt-4 border-t border-slate-100">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
             <Server className="h-3.5 w-3.5 text-orange-500" />
-            Edge Trace Metadata
+            {L('Edge Trace Metadata', 'Edge Trace মেটাডেটা')}
           </h3>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* Datacenter Colo */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Datacenter (Colo)</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Datacenter (Colo)', 'ডেটাসেন্টার (Colo)')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.colo || 'Global'}
+                {trace.colo || L('Global', 'গ্লোবাল')}
               </span>
               <span className="text-[10px] text-slate-500 truncate block mt-0.5" title={trace.coloCity}>
-                {trace.coloCity || 'Anycast Node'}
+                {trace.coloCity || L('Anycast Node', 'Anycast নোড')}
               </span>
             </div>
 
             {/* HTTP Protocol */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Protocol</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Protocol', 'প্রোটোকল')}</span>
               <span className="text-sm font-bold font-mono text-emerald-600 block mt-0.5">
-                {trace.http || 'HTTP/2'}
+                {trace.http || '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
                 {trace.visit_scheme?.toUpperCase() || 'HTTPS'}
@@ -184,20 +188,20 @@ export function CloudflareEdgeCard({
 
             {/* TLS Version */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">TLS Cipher</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('TLS Cipher', 'TLS সাইফার')}</span>
               <span className="text-sm font-bold font-mono text-indigo-600 block mt-0.5">
-                {trace.tls || 'TLSv1.3'}
+                {trace.tls || '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                Encrypted Stream
+                {L('Encrypted Stream', 'এনক্রিপ্ট করা স্ট্রিম')}
               </span>
             </div>
 
             {/* SNI */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">SNI Status</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('SNI Status', 'SNI অবস্থা')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.sni || 'Standard'}
+                {trace.sni || '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
                 Server Name Ind.
@@ -206,23 +210,23 @@ export function CloudflareEdgeCard({
 
             {/* Cloudflare WARP */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">WARP Tunnel</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('WARP Tunnel', 'WARP টানেল')}</span>
               <span className={`text-sm font-bold font-mono block mt-0.5 ${trace.warp === 'on' ? 'text-blue-600' : 'text-slate-500'}`}>
-                {trace.warp === 'on' ? 'Active (ON)' : 'Disabled'}
+                {trace.warp === 'on' ? L('Active (ON)', 'সক্রিয় (ON)') : trace.warp ? L('Disabled', 'নিষ্ক্রিয়') : '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                Zero Trust Client
+                {L('Zero Trust Client', 'Zero Trust ক্লায়েন্ট')}
               </span>
             </div>
 
             {/* Edge Location */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Edge Region</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Edge Region', 'Edge অঞ্চল')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.loc || 'Global'}
+                {trace.loc || L('Global', 'গ্লোবাল')}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                Country Geo
+                {L('Country Geo', 'দেশের জিও')}
               </span>
             </div>
           </div>

@@ -14,6 +14,7 @@ import {
   Globe
 } from 'lucide-react';
 import { IPDetails, LatencyTestResult } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface MainIPCardProps {
   details: IPDetails;
@@ -21,6 +22,7 @@ interface MainIPCardProps {
   latencyResult: LatencyTestResult;
   onOpenRawJson: () => void;
   onRetestLatency: () => void;
+  lang?: Lang;
 }
 
 export function MainIPCard({
@@ -29,7 +31,9 @@ export function MainIPCard({
   latencyResult,
   onOpenRawJson,
   onRetestLatency,
+  lang = 'en',
 }: MainIPCardProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const [copiedIP, setCopiedIP] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
@@ -61,6 +65,8 @@ Source: ${details.source}`;
   };
 
   const hasSecurityThreat = details.security?.isProxy || details.security?.isVpn || details.security?.isTor;
+  const securityKnown = details.security !== undefined &&
+    [details.security.isProxy, details.security.isVpn, details.security.isTor].some((v) => v !== undefined);
 
   return (
     <div 
@@ -71,7 +77,7 @@ Source: ${details.source}`;
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              {isMyIP ? 'Your Public IP Address' : details.queriedDomain ? 'Domain Lookup' : 'Lookup IP Address'}
+              {isMyIP ? L('Your Public IP Address', 'আপনার পাবলিক IP ঠিকানা') : details.queriedDomain ? L('Domain Lookup', 'ডোমেইন খোঁজ') : L('Lookup IP Address', 'IP ঠিকানা খোঁজ')}
             </span>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
               {details.type}
@@ -84,11 +90,11 @@ Source: ${details.source}`;
             )}
             {isMyIP && (
               <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Current Client
+                {L('Current Client', 'বর্তমান ক্লায়েন্ট')}
               </span>
             )}
             <span className="text-xs text-slate-400 font-mono">
-              via {details.source}
+              {L('via', 'মাধ্যমে')} {details.source}
             </span>
           </div>
 
@@ -116,14 +122,14 @@ Source: ${details.source}`;
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
                       : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
                   }`}
-                  title="Copy domain name"
+                  title={L('Copy domain name', 'ডোমেইন নাম কপি করুন')} aria-label={L('Copy domain name', 'ডোমেইন নাম কপি করুন')}
                 >
                   {copiedIP ? <Check className="h-5 w-5 text-emerald-600" /> : <Copy className="h-5 w-5" />}
                 </button>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">Primary Resolved IP:</span>
+                <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান সমাধান হওয়া IP:')}</span>
                 <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-blue-600"></span>
                   {details.ip}
@@ -132,7 +138,7 @@ Source: ${details.source}`;
                   id="copy-primary-ip-btn"
                   onClick={handleCopyIP}
                   className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-                  title="Copy resolved IP"
+                  title={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')} aria-label={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')}
                 >
                   <Copy className="h-3.5 w-3.5" />
                 </button>
@@ -154,7 +160,7 @@ Source: ${details.source}`;
                     ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
                 }`}
-                title="Copy IP address to clipboard"
+                title={L('Copy IP address to clipboard', 'IP ঠিকানা ক্লিপবোর্ডে কপি করুন')} aria-label={L('Copy IP address to clipboard', 'IP ঠিকানা ক্লিপবোর্ডে কপি করুন')}
               >
                 {copiedIP ? <Check className="h-5 w-5 text-emerald-600" /> : <Copy className="h-5 w-5" />}
               </button>
@@ -164,7 +170,7 @@ Source: ${details.source}`;
           {/* Hostname or Domain resolution info */}
           {details.queriedDomain && details.resolvedIPs && details.resolvedIPs.length > 1 && (
             <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs text-slate-600 font-mono">
-              <span className="text-slate-400 font-sans font-medium">All A-Records ({details.resolvedIPs.length}):</span>
+              <span className="text-slate-400 font-sans font-medium">{L('All A-Records', 'সব A-রেকর্ড')} ({details.resolvedIPs.length}):</span>
               {details.resolvedIPs.map((ip) => (
                 <span
                   key={ip}
@@ -182,7 +188,7 @@ Source: ${details.source}`;
 
           {details.hostname && !details.queriedDomain && (
             <p className="text-sm font-mono text-slate-500 truncate max-w-xl">
-              Host: {details.hostname}
+              {L('Host', 'হোস্ট')}: {details.hostname}
             </p>
           )}
         </div>
@@ -193,21 +199,21 @@ Source: ${details.source}`;
             id="copy-summary-btn"
             onClick={handleCopySummary}
             className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300"
-            title="Copy formatted text summary"
+            title={L('Copy formatted text summary', 'সাজানো টেক্সট সারাংশ কপি করুন')}
           >
             {copiedSummary ? (
               <Check className="h-4 w-4 text-emerald-600" />
             ) : (
               <Share2 className="h-4 w-4 text-blue-600" />
             )}
-            <span>{copiedSummary ? 'Summary Copied!' : 'Copy Summary'}</span>
+            <span>{copiedSummary ? L('Summary Copied!', 'সারাংশ কপি হয়েছে!') : L('Copy Summary', 'সারাংশ কপি')}</span>
           </button>
 
           <button
             id="open-raw-json-btn"
             onClick={onOpenRawJson}
             className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300 font-mono"
-            title="Inspect raw JSON API payload"
+            title={L('Inspect raw JSON API payload', 'কাঁচা JSON API ডেটা দেখুন')}
           >
             <FileJson className="h-4 w-4 text-slate-500" />
             <span>Raw JSON</span>
@@ -223,7 +229,7 @@ Source: ${details.source}`;
             <MapPin className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Location</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('Location', 'অবস্থান')}</span>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-xl shrink-0" role="img" aria-label={details.country}>
                 {details.countryFlag || '🌐'}
@@ -244,12 +250,12 @@ Source: ${details.source}`;
             <Network className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">ISP / Network</span>
-            <p className="text-sm font-semibold text-slate-800 truncate mt-0.5" title={details.connection.isp || details.connection.org || 'Standard Network'}>
-              {details.connection.isp || details.connection.org || 'Standard Network'}
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('ISP / Network', 'ISP / নেটওয়ার্ক')}</span>
+            <p className="text-sm font-semibold text-slate-800 truncate mt-0.5" title={details.connection.isp || details.connection.org || L('Standard Network', 'সাধারণ নেটওয়ার্ক')}>
+              {details.connection.isp || details.connection.org || L('Standard Network', 'সাধারণ নেটওয়ার্ক')}
             </p>
             <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
-              {details.connection.asn ? `AS${details.connection.asn}` : 'ASN Unknown'}
+              {details.connection.asn ? `AS${details.connection.asn}` : L('ASN Unknown', 'ASN অজানা')}
             </p>
           </div>
         </div>
@@ -260,7 +266,7 @@ Source: ${details.source}`;
             <Clock className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Local Timezone</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('Local Timezone', 'স্থানীয় টাইমজোন')}</span>
             <p className="text-sm font-semibold text-slate-800 truncate mt-0.5">
               {details.timezone.id}
             </p>
@@ -277,13 +283,13 @@ Source: ${details.source}`;
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Edge Latency</span>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{L('Edge Latency', 'Edge লেটেন্সি')}</span>
               <button 
                 onClick={onRetestLatency}
                 className="text-[11px] text-blue-600 hover:underline cursor-pointer font-medium"
-                title="Retest ping latency"
+                title={L('Retest ping latency', 'পিং লেটেন্সি আবার পরীক্ষা')}
               >
-                Retest
+                {L('Retest', 'আবার পরীক্ষা')}
               </button>
             </div>
             <div className="flex items-center gap-2 mt-0.5">
@@ -292,20 +298,24 @@ Source: ${details.source}`;
                   {latencyResult.cloudflareLatency} ms
                 </span>
               ) : latencyResult.status === 'testing' ? (
-                <span className="text-xs text-amber-600 animate-pulse font-mono">Testing...</span>
+                <span className="text-xs text-amber-600 animate-pulse font-mono">{L('Testing...', 'পরীক্ষা হচ্ছে...')}</span>
               ) : (
-                <span className="text-xs text-slate-500 font-mono">Check below</span>
+                <span className="text-xs text-slate-500 font-mono">{L('Check below', 'নিচে দেখুন')}</span>
               )}
               <span className="text-[11px] text-slate-500">Cloudflare Edge</span>
             </div>
             <div className="flex items-center gap-1.5 mt-0.5">
               {hasSecurityThreat ? (
                 <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-medium">
-                  <AlertTriangle className="h-3 w-3 text-amber-600" /> VPN/Proxy detected
+                  <AlertTriangle className="h-3 w-3 text-amber-600" /> {L('VPN/Proxy detected', 'VPN/Proxy শনাক্ত হয়েছে')}
+                </span>
+              ) : securityKnown ? (
+                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
+                  <CheckCircle2 className="h-3 w-3 text-emerald-600" /> {L('Direct connection', 'সরাসরি কানেকশন')}
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-600" /> Direct connection
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-medium">
+                  {L('VPN/Proxy status unknown', 'VPN/Proxy অবস্থা অজানা')}
                 </span>
               )}
             </div>

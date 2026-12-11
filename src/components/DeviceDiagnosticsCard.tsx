@@ -8,16 +8,19 @@ import {
   Sliders 
 } from 'lucide-react';
 import { ClientDeviceInfo } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface DeviceDiagnosticsCardProps {
   deviceInfo: ClientDeviceInfo;
+  lang?: Lang;
 }
 
-export function DeviceDiagnosticsCard({ deviceInfo }: DeviceDiagnosticsCardProps) {
+export function DeviceDiagnosticsCard({ deviceInfo, lang = 'en' }: DeviceDiagnosticsCardProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const items = [
     {
       icon: Laptop,
-      label: 'Browser Client',
+      label: L('Browser Client', 'ব্রাউজার ক্লায়েন্ট'),
       val: deviceInfo.browser,
       sub: deviceInfo.platform,
       iconColor: 'text-blue-600',
@@ -25,26 +28,26 @@ export function DeviceDiagnosticsCard({ deviceInfo }: DeviceDiagnosticsCardProps
     },
     {
       icon: Layers,
-      label: 'Operating System',
+      label: L('Operating System', 'অপারেটিং সিস্টেম'),
       val: deviceInfo.os,
-      sub: `Platform: ${deviceInfo.platform}`,
+      sub: `${L('Platform', 'প্ল্যাটফর্ম')}: ${deviceInfo.platform}`,
       iconColor: 'text-indigo-600',
       iconBg: 'bg-indigo-50',
     },
     {
       icon: Monitor,
-      label: 'Display Resolution',
+      label: L('Display Resolution', 'ডিসপ্লে রেজোলিউশন'),
       val: deviceInfo.screenResolution,
-      sub: 'Screen Pixel Dimension',
+      sub: L('Screen Pixel Dimension', 'স্ক্রিন পিক্সেল মাপ'),
       iconColor: 'text-emerald-600',
       iconBg: 'bg-emerald-50',
       isMono: true,
     },
     {
       icon: Wifi,
-      label: 'Connection Link',
-      val: deviceInfo.connectionType || 'Broadband / Cellular',
-      sub: deviceInfo.downlink ? `Bandwidth: ~${deviceInfo.downlink} Mbps` : 'Direct Internet Gateway',
+      label: L('Connection Link', 'কানেকশন লিংক'),
+      val: deviceInfo.connectionType || L('Broadband / Cellular', 'ব্রডব্যান্ড / সেলুলার'),
+      sub: deviceInfo.downlink ? `${L('Bandwidth', 'ব্যান্ডউইথ')}: ~${deviceInfo.downlink} Mbps` : L('Direct Internet Gateway', 'সরাসরি ইন্টারনেট গেটওয়ে'),
       iconColor: 'text-amber-600',
       iconBg: 'bg-amber-50',
     },
@@ -58,14 +61,14 @@ export function DeviceDiagnosticsCard({ deviceInfo }: DeviceDiagnosticsCardProps
             <Sliders className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-800">Client Device & Browser Audit</h2>
-            <p className="text-xs text-slate-500">Hardware display, browser stack, and network interface metrics</p>
+            <h2 className="text-base sm:text-lg font-bold text-slate-800">{L('Client Device & Browser Audit', 'ক্লায়েন্ট ডিভাইস ও ব্রাউজার অডিট')}</h2>
+            <p className="text-xs text-slate-500">{L('Hardware display, browser stack, and network interface metrics', 'হার্ডওয়্যার ডিসপ্লে, ব্রাউজার স্ট্যাক ও নেটওয়ার্ক ইন্টারফেস মেট্রিক্স')}</p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
           <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>{deviceInfo.online ? 'Online' : 'Offline'}</span>
+          <span>{deviceInfo.online ? L('Online', 'অনলাইন') : L('Offline', 'অফলাইন')}</span>
         </div>
       </div>
 

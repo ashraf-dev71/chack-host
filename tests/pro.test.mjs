@@ -65,9 +65,9 @@ check('selectSslCert picks valid over expired, latest expiry', () => {
 });
 
 check('selectSslCert expiring-soon / expired / empty', () => {
-  const soon = selectSslCert([{ not_before: '2026-10-01T00:00:00Z', not_after: '2026-12-20T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
+  const soon = selectSslCert([{ dns_names: ['a.com'], not_before: '2026-10-01T00:00:00Z', not_after: '2026-12-20T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
   assert.equal(soon.state, 'expiring-soon');
-  const expired = selectSslCert([{ not_before: '2025-01-01T00:00:00Z', not_after: '2026-01-01T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
+  const expired = selectSslCert([{ dns_names: ['a.com'], not_before: '2025-01-01T00:00:00Z', not_after: '2026-01-01T00:00:00Z', issuer: { name: 'CA' } }], 'a.com', NOW);
   assert.equal(expired.state, 'expired');
   assert.equal(selectSslCert([], 'a.com', NOW), null);
 });
@@ -178,3 +178,120 @@ check('i18n bn/en key coverage', () => {
 });
 
 console.log(`\nAll ${pass} tests passed`);
+
+
+/* ---------- v2.1 bug-fix regressions ---------- */
+import {
+  certCoversDomain, parseSearchHistory, csvCell, isPrivateIpAddress,
+} from '../src/services/proLogic.ts';
+import { sanitizeInput, isValidIpv6 } from '../src/services/proLogic.ts';
+
+check('SSL: subdomain-only cert is not shown for the root domain', () => {
+  const cert = selectSslCert([
+    { dns_names: ['mail.example.com'], issuer: { friendly_name: 'Mail CA' }, not_before: '2026-11-01T00:00:00Z', not_after: '2027-11-01T00:00:00Z' },
+    { dns_names: ['example.com'], issuer: { friendly_name: 'Root CA' }, not_before: '2026-01-01T00:00:00Z', not_after: '2027-01-01T00:00:00Z' },
+  ], 'example.com', NOW);
+  assert.equal(cert.issuer, 'Root CA');
+  assert.equal(selectSslCert([
+    { dns_names: ['mail.example.com'], not_before: '2026-11-01T00:00:00Z', not_after: '2027-11-01T00:00:00Z' },
+  ], 'example.com', NOW), null);
+  assert.equal(certCoversDomain(['*.example.com'], 'www.example.com'), true);
+  assert.equal(certCoversDomain(['*.example.com'], 'example.com'), false);
+  assert.equal(certCoversDomain(['*.example.com'], 'a.b.example.com'), false);
+  assert.equal(certCoversDomain(['EXAMPLE.com.'], 'example.com'), true);
+  // invalid dates excluded
+  assert.equal(selectSslCert([
+    { dns_names: ['a.com'], not_before: 'junk', not_after: '2027-01-01T00:00:00Z' },
+  ], 'a.com', NOW), null);
+});
+
+check('DKIM revoked (empty p=) is not a pass; SPF ?all warns; DMARC duplicates warn', () => {
+  assert.equal(parseDkimRecord(['v=DKIM1; k=rsa; p=']), null);
+  assert.equal(parseDkimRecord(['v=DKIM1; p=']), null);
+  assert.equal(parseSpf(['v=spf1 ?all']).status, 'warn');
+  assert.equal(parseDmarc(['v=DMARC1; p=reject', 'v=DMARC1; p=none']).status, 'warn');
+});
+
+check('propagation: all-empty is not 100%, TXT quoting normalised', () => {
+  const empty = propagationSummary([
+    { resolver: 'A', answers: [] }, { resolver: 'B', answers: [] },
+  ]);
+  assert.equal(empty.percent, 0);
+  assert.deepEqual(empty.matches, [false, false]);
+  const txt = propagationSummary([
+    { resolver: 'A', answers: ['"v=spf1 -all"'] },
+    { resolver: 'B', answers: ['v=spf1 -all'] },
+  ]);
+  assert.equal(txt.percent, 100);
+});
+
+check('subdomain extraction rejects junk names', () => {
+  assert.deepEqual(
+    extractSubdomains(['ok.example.com', 'bad name.example.com', 'a@b.example.com', '-bad.example.com'], 'example.com'),
+    ['ok.example.com'],
+  );
+});
+
+check('history parsing survives corrupt storage', () => {
+  assert.deepEqual(parseSearchHistory(null), []);
+  assert.deepEqual(parseSearchHistory('not json'), []);
+  assert.deepEqual(parseSearchHistory('{"x":1}'), []);
+  assert.deepEqual(parseSearchHistory('[1,"x",null,{"query":5}]'), []);
+  const ok = parseSearchHistory(JSON.stringify([
+    { query: ' google.com ', ip: '1.2.3.4', location: 'US', timestamp: 5 },
+    { query: 'bad' },
+  ]));
+  assert.equal(ok.length, 1);
+  assert.equal(ok[0].query, 'google.com');
+});
+
+check('csvCell quoting + formula injection', () => {
+  assert.equal(csvCell('a"b'), '"a""b"');
+  assert.equal(csvCell('=2+5'), `"'=2+5"`);
+  assert.equal(csvCell('@SUM(A1)'), `"'@SUM(A1)"`);
+  assert.equal(csvCell('plain'), '"plain"');
+  assert.equal(csvCell(null), '""');
+});
+
+check('private IP classification incl CGNAT/ULA/link-local', () => {
+  for (const ip of ['10.0.0.1', '192.168.1.1', '172.16.0.1', '172.31.255.1', '100.64.0.1',
+                    '169.254.1.1', '127.0.0.1', 'fd00::1', 'fe80::1', '::1', 'host.local']) {
+    assert.equal(isPrivateIpAddress(ip), true, ip);
+  }
+  for (const ip of ['8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111', '1.1.1.1']) {
+    assert.equal(isPrivateIpAddress(ip), false, ip);
+  }
+});
+
+check('sanitizeInput validation', () => {
+  assert.deepEqual(sanitizeInput('https://Google.COM/path?q=1'),
+    { clean: 'google.com', isIP: false, isDomain: true });
+  assert.deepEqual(sanitizeInput('google.com:443'),
+    { clean: 'google.com', isIP: false, isDomain: true });
+  assert.deepEqual(sanitizeInput('user:pass@example.com'),
+    { clean: 'example.com', isIP: false, isDomain: true });
+  assert.deepEqual(sanitizeInput('[2001:db8::1]:443'),
+    { clean: '2001:db8::1', isIP: true, isDomain: false });
+  assert.equal(sanitizeInput('8.8.8.8').isIP, true);
+  assert.equal(sanitizeInput('999.999.999.999').isDomain, false);
+  assert.equal(sanitizeInput('999.999.999.999').isIP, false);
+  assert.equal(sanitizeInput('hello').isDomain, false);
+  assert.equal(sanitizeInput('a:b').isIP, false);
+  assert.equal(sanitizeInput('bad_domain.com').isDomain, false);
+  assert.equal(sanitizeInput('example.com.').clean, 'example.com');
+  assert.equal(isValidIpv6('::1'), true);
+  assert.equal(isValidIpv6('2001:db8::1'), true);
+  assert.equal(isValidIpv6('::ffff:1.2.3.4'), true);
+  assert.equal(isValidIpv6('1:2:3:4:5:6:7:8'), true);
+  assert.equal(isValidIpv6('1:2:3'), false);
+  assert.equal(isValidIpv6('gggg::1'), false);
+});
+
+check('share query hardening', () => {
+  assert.equal(parseShareQuery('?q=%20google.com%20'), 'google.com');
+  assert.equal(parseShareQuery('?q='), '');
+  assert.equal(parseShareQuery('?x=1'), '');
+  assert.ok(parseShareQuery(`?q=${'a'.repeat(400)}`).length <= 253);
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1 regressions)`);

@@ -9,20 +9,23 @@ import {
   Radio 
 } from 'lucide-react';
 import { IPDetails } from '../types';
+import { pick, type Lang } from '../i18n';
 
 interface NetworkDetailsProps {
   details: IPDetails;
+  lang?: Lang;
 }
 
-export function NetworkDetails({ details }: NetworkDetailsProps) {
+export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
+  const L = (en: string, bn: string) => pick(lang, en, bn);
   const security = details.security || {};
   const isSuspicious = security.isProxy || security.isVpn || security.isTor || security.isHosting;
 
   const securityBadges = [
-    { label: 'VPN Detected', active: security.isVpn },
-    { label: 'Proxy Detected', active: security.isProxy },
-    { label: 'Tor Exit Node', active: security.isTor },
-    { label: 'Datacenter / Hosting', active: security.isHosting },
+    { label: L('VPN Detected', 'VPN শনাক্ত'), active: security.isVpn },
+    { label: L('Proxy Detected', 'Proxy শনাক্ত'), active: security.isProxy },
+    { label: L('Tor Exit Node', 'Tor এক্সিট নোড'), active: security.isTor },
+    { label: L('Datacenter / Hosting', 'ডেটাসেন্টার / হোস্টিং'), active: security.isHosting },
   ];
 
   return (
@@ -33,8 +36,8 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             <Network className="h-4 w-4" />
           </div>
           <div>
-            <h2 className="text-base sm:text-lg font-bold text-slate-800">Network & Autonomous System (ASN)</h2>
-            <p className="text-xs text-slate-500">Carrier routing, ISP infrastructure, and connection analysis</p>
+            <h2 className="text-base sm:text-lg font-bold text-slate-800">{L('Network & Autonomous System (ASN)', 'নেটওয়ার্ক ও অটোনোমাস সিস্টেম (ASN)')}</h2>
+            <p className="text-xs text-slate-500">{L('Carrier routing, ISP infrastructure, and connection analysis', 'ক্যারিয়ার রাউটিং, ISP অবকাঠামো ও কানেকশন বিশ্লেষণ')}</p>
           </div>
         </div>
 
@@ -45,9 +48,9 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             target="_blank"
             rel="noopener noreferrer"
             className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-mono text-blue-600 border border-slate-200 transition-colors"
-            title="View BGP Routing & Peering Details on Hurricane Electric"
+            title={L('View BGP Routing & Peering Details on Hurricane Electric', 'Hurricane Electric-এ BGP রাউটিং ও পিয়ারিং বিবরণ দেখুন')}
           >
-            <span>BGP Info</span>
+            <span>{L('BGP Info', 'BGP তথ্য')}</span>
             <ExternalLink className="h-3 w-3" />
           </a>
         )}
@@ -60,13 +63,13 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             <div className="p-1.5 rounded-md bg-blue-50 text-blue-600">
               <Radio className="h-4 w-4" />
             </div>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">ISP Provider</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('ISP Provider', 'ISP প্রদানকারী')}</span>
           </div>
           <p className="text-sm font-semibold text-slate-800">
-            {details.connection.isp || 'Standard Internet Service Provider'}
+            {details.connection.isp || L('Standard Internet Service Provider', 'সাধারণ ইন্টারনেট সেবা প্রদানকারী')}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            {details.connection.domain ? `Domain: ${details.connection.domain}` : 'Direct consumer or business tier'}
+            {details.connection.domain ? `${L('Domain', 'ডোমেইন')}: ${details.connection.domain}` : L('Direct consumer or business tier', 'সরাসরি গ্রাহক বা ব্যবসায়িক স্তর')}
           </p>
         </div>
 
@@ -76,13 +79,13 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             <div className="p-1.5 rounded-md bg-indigo-50 text-indigo-600">
               <Server className="h-4 w-4" />
             </div>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Organization</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('Organization', 'প্রতিষ্ঠান')}</span>
           </div>
           <p className="text-sm font-semibold text-slate-800">
-            {details.connection.org || details.connection.isp || 'Identified Network Owner'}
+            {details.connection.org || details.connection.isp || L('Identified Network Owner', 'শনাক্ত নেটওয়ার্ক মালিক')}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            Autonomous System entity
+            {L('Autonomous System entity', 'অটোনোমাস সিস্টেম সত্তা')}
           </p>
         </div>
 
@@ -92,13 +95,13 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             <div className="p-1.5 rounded-md bg-cyan-50 text-cyan-600">
               <Cpu className="h-4 w-4" />
             </div>
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">ASN Routing</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('ASN Routing', 'ASN রাউটিং')}</span>
           </div>
           <p className="text-sm font-bold text-blue-600 font-mono">
-            {details.connection.asn ? `AS${details.connection.asn}` : 'Unallocated / Private ASN'}
+            {details.connection.asn ? `AS${details.connection.asn}` : L('Unallocated / Private ASN', 'অবরাদ্দহীন / প্রাইভেট ASN')}
           </p>
           <p className="text-xs text-slate-500 mt-1 truncate">
-            {details.connection.org || 'BGP Anycast Routing'}
+            {details.connection.org || L('BGP Anycast Routing', 'BGP Anycast রাউটিং')}
           </p>
         </div>
       </div>
@@ -110,11 +113,13 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
             {isSuspicious ? <ShieldAlert className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
           </div>
           <div>
-            <h4 className="text-sm font-bold text-slate-800">Security & Privacy Classification</h4>
+            <h4 className="text-sm font-bold text-slate-800">{L('Security & Privacy Classification', 'নিরাপত্তা ও গোপনীয়তা শ্রেণিবিন্যাস')}</h4>
             <p className="text-xs text-slate-500">
               {isSuspicious
-                ? 'Traffic shows signs of proxy, hosting facility, or privacy tunnel.'
-                : 'Connection appears to be a residential or direct ISP broadcast address.'}
+                ? L('Traffic shows signs of proxy, hosting facility, or privacy tunnel.', 'ট্র্যাফিকে proxy, হোস্টিং সুবিধা বা গোপনীয়তা টানেলের লক্ষণ আছে।')
+                : securityBadges.some((b) => b.active !== undefined)
+                  ? L('Connection appears to be a residential or direct ISP broadcast address.', 'কানেকশনটি আবাসিক বা সরাসরি ISP ঠিকানা মনে হচ্ছে।')
+                  : L('Security classification data was not provided by the lookup API.', 'খোঁজের API নিরাপত্তা শ্রেণিবিন্যাসের ডেটা দেয়নি।')}
             </p>
           </div>
         </div>
@@ -130,7 +135,7 @@ export function NetworkDetails({ details }: NetworkDetailsProps) {
                   : 'bg-white text-slate-600 border-slate-200 shadow-xs'
               }`}
             >
-              {badge.label}: {badge.active ? 'YES' : 'NO'}
+              {badge.label}: {badge.active === undefined ? L('UNKNOWN', 'অজানা') : badge.active ? L('YES', 'হ্যাঁ') : L('NO', 'না')}
             </span>
           ))}
         </div>

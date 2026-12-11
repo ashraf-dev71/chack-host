@@ -71,3 +71,9 @@ export type StringKey = keyof typeof en;
 export function t(lang: Lang, key: StringKey): string {
   return STRINGS[lang][key] || STRINGS.en[key] || key;
 }
+
+/** Inline bilingual label: pick(lang, 'English', 'বাংলা'). Used for card-body
+ *  strings so Bangla mode never mixes English labels into the UI. */
+export function pick(lang: Lang, en: string, bn: string): string {
+  return lang === 'bn' ? bn : en;
+}

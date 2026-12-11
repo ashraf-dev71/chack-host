@@ -1,9 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar, type ThemeChoice } from './components/Navbar';
 import { SearchHeader } from './components/SearchHeader';
 import { MainIPCard } from './components/MainIPCard';
 import { DomainDNSCard } from './components/DomainDNSCard';
-import { InteractiveMap } from './components/InteractiveMap';
+import { lazy, Suspense } from 'react';
+const InteractiveMap = lazy(() =>
+  import('./components/InteractiveMap').then((m) => ({ default: m.InteractiveMap })),
+);
 import { GeolocationDetails } from './components/GeolocationDetails';
 import { NetworkDetails } from './components/NetworkDetails';
 import { CloudflareEdgeCard } from './components/CloudflareEdgeCard';
@@ -11,11 +14,12 @@ import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
 import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
-import { parseShareQuery } from './services/proLogic';
+import { parseSearchHistory, parseShareQuery } from './services/proLogic';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
 } from './components/ExtraCards';
-import { t, type Lang } from './i18n';
+import { pick, t, type Lang } from './i18n';
 import { 
   fetchIPDetails, 
   fetchCloudflareTrace, 
@@ -60,6 +64,7 @@ export default function App() {
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
   const [isRawJsonOpen, setIsRawJsonOpen] = useState<boolean>(false);
   const [propagationSummary, setPropagationSummary] = useState<string>('');
+  const requestSeq = useRef(0);
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     try {
       const saved = localStorage.getItem('checkhost_theme');
@@ -96,12 +101,9 @@ export default function App() {
   // Load search history from localStorage
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        setSearchHistory(JSON.parse(stored));
-      }
+      setSearchHistory(parseSearchHistory(localStorage.getItem(STORAGE_KEY)));
     } catch {
-      // ignore
+      setSearchHistory([]);
     }
   }, []);
 
@@ -114,10 +116,12 @@ export default function App() {
         location,
         timestamp: Date.now(),
       };
-      const filtered = searchHistory.filter(item => item.query.toLowerCase() !== query.toLowerCase());
-      const updated = [newItem, ...filtered].slice(0, 10);
-      setSearchHistory(updated);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      setSearchHistory((prev) => {
+        const filtered = prev.filter(item => item.query.toLowerCase() !== query.toLowerCase());
+        const updated = [newItem, ...filtered].slice(0, 10);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); } catch { /* quota */ }
+        return updated;
+      });
     } catch {
       // ignore
     }
@@ -134,6 +138,7 @@ export default function App() {
 
   // Initial load: Fetch current client IP, Cloudflare trace, and Latency
   const loadInitialData = useCallback(async (preserveCurrent = false) => {
+    const seq = preserveCurrent ? requestSeq.current : ++requestSeq.current;
     if (!preserveCurrent) setIsLoading(true);
     setError(null);
 
@@ -147,11 +152,11 @@ export default function App() {
 
       if (ipData.status === 'fulfilled') {
         setMyIPDetails(ipData.value);
-        if (!preserveCurrent) {
+        if (!preserveCurrent && seq === requestSeq.current) {
           setCurrentDetails(ipData.value);
           setActiveQuery('');
         }
-      } else if (!preserveCurrent) {
+      } else if (!preserveCurrent && seq === requestSeq.current) {
         throw new Error(ipData.reason?.message || 'Failed to detect IP address');
       }
 
@@ -165,11 +170,11 @@ export default function App() {
 
       setDeviceInfo(getClientDeviceInfo());
     } catch (err: any) {
-      if (!preserveCurrent) {
+      if (!preserveCurrent && seq === requestSeq.current) {
         setError(err?.message || 'Could not fetch IP details. Please check your network connection.');
       }
     } finally {
-      if (!preserveCurrent) setIsLoading(false);
+      if (!preserveCurrent && seq === requestSeq.current) setIsLoading(false);
     }
   }, []);
 
@@ -188,11 +193,14 @@ export default function App() {
   // Search target IP or Domain
   const handleSearch = async (query: string) => {
     if (!query.trim()) return;
+    const seq = ++requestSeq.current;
     setIsLoading(true);
     setError(null);
+    setPropagationSummary('');
 
     try {
       const details = await fetchIPDetails(query.trim());
+      if (seq !== requestSeq.current) return; // a newer search/reset won
       setCurrentDetails(details);
       setActiveQuery(query.trim());
       try {
@@ -208,14 +216,19 @@ export default function App() {
         `${details.city}, ${details.countryCode || details.country}`
       );
     } catch (err: any) {
-      setError(err?.message || `Failed to lookup "${query}". Please verify the IP or domain name.`);
+      if (seq === requestSeq.current) {
+        setError(err?.message || `Failed to lookup "${query}". Please verify the IP or domain name.`);
+      }
     } finally {
-      setIsLoading(false);
+      if (seq === requestSeq.current) setIsLoading(false);
     }
   };
 
   // Reset back to user's detected IP
   const handleResetMyIP = () => {
+    requestSeq.current++;
+    setIsLoading(false);
+    setPropagationSummary('');
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('q');
@@ -253,7 +266,7 @@ export default function App() {
       <Navbar
         currentIP={myIPDetails?.ip}
         isDetecting={isLoading}
-        onRefresh={() => { handleResetMyIP(); loadInitialData(); }}
+        onRefresh={() => { setPropagationSummary(''); loadInitialData(); }}
         latency={latencyResult.cloudflareLatency}
         theme={theme}
         onThemeChange={setTheme}
@@ -279,7 +292,7 @@ export default function App() {
           <div className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3.5 text-rose-800 shadow-xs">
             <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-rose-600" />
             <div className="flex-1">
-              <h4 className="text-sm font-bold text-rose-900">Lookup Error</h4>
+              <h4 className="text-sm font-bold text-rose-900">{pick(lang, 'Lookup Error', 'খোঁজার ত্রুটি')}</h4>
               <p className="text-xs sm:text-sm mt-0.5 text-rose-700">{error}</p>
             </div>
             <button
@@ -290,7 +303,7 @@ export default function App() {
               }}
               className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-xs font-semibold text-rose-800 transition-colors cursor-pointer"
             >
-              Retry
+              {pick(lang, 'Retry', 'আবার চেষ্টা')}
             </button>
           </div>
         )}
@@ -309,40 +322,53 @@ export default function App() {
         {/* IP Details Content */}
         {currentDetails && (
           <div className="space-y-6 sm:space-y-8">
+            {/* Print-only report header (first in the printed report) */}
+            <div className="print-only">
+              <h1>CheckHost {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h1>
+              <p>{pick(lang, 'Generated', 'তৈরি')}: {new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : undefined)}</p>
+              {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
+            </div>
             {/* Primary Hero IP Details Card */}
+            <ErrorBoundary lang={lang} label="main">
             <MainIPCard
+              lang={lang}
               details={currentDetails}
               isMyIP={isShowingMyIP}
               latencyResult={latencyResult}
               onOpenRawJson={() => setIsRawJsonOpen(true)}
               onRetestLatency={handleRetestLatency}
             />
+            </ErrorBoundary>
 
             {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
             {currentDetails.dnsData && (
+              <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns">
               <DomainDNSCard
+                lang={lang}
                 dnsData={currentDetails.dnsData}
                 primaryIP={currentDetails.ip}
                 onSelectIP={(ip) => handleSearch(ip)}
               />
+              </ErrorBoundary>
             )}
 
             {/* WHOIS/RDAP + SSL certificate */}
+            <ErrorBoundary lang={lang} label="pro-insights">
             <ProInsights
               target={currentDetails.queriedDomain || currentDetails.ip}
               isDomain={Boolean(currentDetails.queriedDomain)}
               lang={lang}
             />
+            </ErrorBoundary>
 
             {/* Compare with a second host */}
-            <CompareCard current={currentDetails} currentQuery={activeQuery} />
-
-            {/* Print-only report header */}
-            <div className="print-only">
-              <h1>CheckHost Report — {currentDetails.queriedDomain || currentDetails.ip}</h1>
-              <p>Generated: {new Date().toLocaleString()}</p>
-              {propagationSummary && <p>DNS propagation: {propagationSummary}</p>}
-            </div>
+            <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare">
+            <CompareCard
+              current={currentDetails}
+              currentQuery={activeQuery}
+              lang={lang}
+            />
+            </ErrorBoundary>
 
             <div className="no-print flex justify-end">
               <button
@@ -356,25 +382,32 @@ export default function App() {
 
             {currentDetails.queriedDomain && (
               <>
-                <EmailScoreCard details={currentDetails} lang={lang} />
+                <ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score"><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary>
+                <ErrorBoundary key={`prop-${currentDetails.queriedDomain}`} lang={lang} label="propagation">
                 <PropagationCard
                   domain={currentDetails.queriedDomain}
                   lang={lang}
                   onSummary={setPropagationSummary}
                 />
+                </ErrorBoundary>
+                <ErrorBoundary key={`sub-${currentDetails.queriedDomain}`} lang={lang} label="subdomains">
                 <SubdomainCard
                   domain={currentDetails.queriedDomain}
                   lang={lang}
                   onSelect={handleSearch}
                 />
+                </ErrorBoundary>
               </>
             )}
 
-            <LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} />
-            <BulkCheckCard lang={lang} onSelect={handleSearch} />
+            <ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary>
+            <ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearch} /></ErrorBoundary>
 
             {/* Interactive Leaflet Map */}
+            <ErrorBoundary lang={lang} label="map">
+            <Suspense fallback={<div className="h-80 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading map', 'ম্যাপ লোড হচ্ছে')} />}>
             <InteractiveMap
+              lang={lang}
               latitude={currentDetails.latitude}
               longitude={currentDetails.longitude}
               locationLabel={`${currentDetails.city}, ${currentDetails.country}`}
@@ -383,23 +416,28 @@ export default function App() {
               city={currentDetails.city}
               domain={currentDetails.queriedDomain}
             />
+            </Suspense>
+            </ErrorBoundary>
 
             {/* Geolocation Deep-Dive Grid */}
-            <GeolocationDetails details={currentDetails} />
+            <ErrorBoundary lang={lang} label="geo"><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary>
 
             {/* Network, ISP, and ASN Grid */}
-            <NetworkDetails details={currentDetails} />
+            <ErrorBoundary lang={lang} label="network"><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary>
 
             {/* Cloudflare Edge Trace & Live Latency */}
+            <ErrorBoundary lang={lang} label="edge">
             <CloudflareEdgeCard
+              lang={lang}
               trace={cloudflareTrace}
               latency={latencyResult}
               onRetest={handleRetestLatency}
               isRetesting={isRetestingLatency}
             />
+            </ErrorBoundary>
 
             {/* Client Device & Browser Diagnostics */}
-            <DeviceDiagnosticsCard deviceInfo={deviceInfo} />
+            <ErrorBoundary lang={lang} label="device"><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary>
           </div>
         )}
       </main>
@@ -411,21 +449,22 @@ export default function App() {
           onClose={() => setIsRawJsonOpen(false)}
           details={currentDetails}
           trace={cloudflareTrace}
+          lang={lang}
         />
       )}
 
       {/* Footer */}
-      <footer className="w-full border-t border-slate-200 bg-white mt-12 py-8">
+      <footer className="no-print w-full border-t border-slate-200 bg-white mt-12 py-8">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
             <Globe2 className="h-4 w-4 text-blue-600" />
-            <span className="font-semibold text-slate-800">IP Checker & Geolocation Engine</span>
+            <span className="font-semibold text-slate-800">IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
             <span>•</span>
-            <span>Real-time Network Diagnostics</span>
+            <span>{pick(lang, 'Real-time Network Diagnostics', 'রিয়েল-টাইম নেটওয়ার্ক ডায়াগনস্টিক্স')}</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-slate-500">
-            <span>Powered by Open Geolocation APIs</span>
+            <span>{pick(lang, 'Powered by Open Geolocation APIs', 'ওপেন জিওলোকেশন API দ্বারা চালিত')}</span>
             <span>•</span>
             <span>Cloudflare Edge Trace</span>
             <span>•</span>
