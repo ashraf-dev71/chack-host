@@ -115,8 +115,8 @@ check('share query parse/build round-trip', () => {
   assert.equal(parseShareQuery('?q=google.com'), 'google.com');
   assert.equal(parseShareQuery('?q=8.8.8.8&x=1'), '8.8.8.8');
   assert.equal(parseShareQuery(''), '');
-  assert.equal(buildShareUrl('https://ip-checker.bdhyperashraf71.me/', 'google.com'),
-    'https://ip-checker.bdhyperashraf71.me/?q=google.com');
+  assert.equal(buildShareUrl('https://ip-checker.ashraf-dev71.tech/', 'google.com'),
+    'https://ip-checker.ashraf-dev71.tech/?q=google.com');
   assert.equal(buildShareUrl('https://x.me/?q=google.com', ''), 'https://x.me/');
 });
 

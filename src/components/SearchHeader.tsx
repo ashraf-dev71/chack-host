@@ -18,7 +18,7 @@ const PRESETS = [
   { label: 'Google', query: 'google.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
   { label: 'Cloudflare', query: '1.1.1.1', desc: 'Fast DNS', descBn: 'দ্রুত DNS' },
   { label: 'Google DNS', query: '8.8.8.8', desc: 'Global Anycast', descBn: 'গ্লোবাল Anycast' },
-  { label: 'My Domain', query: 'bdhyperashraf71.me', desc: 'Custom Domain', descBn: 'কাস্টম ডোমেইন' },
+  { label: 'My Domain', query: 'ashraf-dev71.tech', desc: 'Custom Domain', descBn: 'কাস্টম ডোমেইন' },
   { label: 'Cloudflare Edge', query: 'cloudflare.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
   { label: 'Quad9', query: '9.9.9.9', desc: 'Secured Anycast', descBn: 'নিরাপদ Anycast' },
 ];
