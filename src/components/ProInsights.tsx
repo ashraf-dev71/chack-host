@@ -78,7 +78,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
     rdap.data.daysToExpiry <= 60;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 h-full">
       {/* WHOIS / RDAP */}
       <section className="rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">

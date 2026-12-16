@@ -290,7 +290,7 @@ export default function App() {
   const isShowingMyIP = !activeQuery && currentDetails?.ip === myIPDetails?.ip;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 selection:bg-blue-100 selection:text-blue-900">
+    <div className="app-shell min-h-screen flex flex-col text-slate-900 selection:bg-sky-100 selection:text-sky-900">
       {/* Top Sticky Header */}
       <Navbar
         currentIP={myIPDetails?.ip}
@@ -304,8 +304,15 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
-        {/* Search and Presets Header */}
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-5 sm:space-y-6">
+        {/* Hero: gradient glow + big heading + search (approved prototype) */}
+        <section className="hero relative overflow-hidden rounded-[20px] border border-slate-200/70 bg-white/60 backdrop-blur-md px-4 py-6 sm:px-8 sm:py-8 shadow-sm">
+          <div aria-hidden="true" className="hero-glow pointer-events-none absolute inset-0" />
+          <div className="relative">
+            <div className="hero-copy mb-5 max-w-3xl">
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900">{t(lang, 'heroTitle')}</h1>
+              <p className="mt-2 text-sm sm:text-base text-slate-500">{t(lang, 'heroSubtitle')}</p>
+            </div>
         <SearchHeader
           onSearch={handleSearch}
           onResetMyIP={handleResetMyIP}
@@ -315,6 +322,8 @@ export default function App() {
           currentQuery={activeQuery}
           lang={lang}
         />
+          </div>
+        </section>
 
         {/* Error Alert if any */}
         {error && (
@@ -340,26 +349,25 @@ export default function App() {
 
         {/* Loading Skeleton */}
         {isLoading && !currentDetails && (
-          <div className="space-y-6 animate-pulse">
-            <div className="h-48 sm:h-56 bg-white rounded-xl border border-slate-200" />
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <div className="h-80 bg-white rounded-xl border border-slate-200" />
-              <div className="h-80 bg-white rounded-xl border border-slate-200" />
-            </div>
+          <div className="bento-grid animate-pulse" aria-hidden="true">
+            <div className="bento-item md:col-span-2 xl:col-span-4 h-56 bg-white rounded-2xl border border-slate-200" />
+            <div className="bento-item md:col-span-2 xl:col-span-2 h-56 bg-white rounded-2xl border border-slate-200" />
+            <div className="bento-item md:col-span-2 xl:col-span-3 h-72 bg-white rounded-2xl border border-slate-200" />
+            <div className="bento-item md:col-span-2 xl:col-span-3 h-72 bg-white rounded-2xl border border-slate-200" />
           </div>
         )}
 
         {/* IP Details Content */}
         {currentDetails && (
-          <div className="space-y-6 sm:space-y-8">
+          <div className="bento-grid">
             {/* Print-only report header (first in the printed report) */}
-            <div className="print-only">
+            <div className="print-only md:col-span-2 xl:col-span-6">
               <h1>CheckHost {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h1>
               <p>{pick(lang, 'Generated', 'তৈরি')}: {new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : undefined)}</p>
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
             {/* Primary Hero IP Details Card */}
-            <ErrorBoundary lang={lang} label="main">
+            <div className={`bento-item md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-4' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
             <MainIPCard
               lang={lang}
               details={currentDetails}
@@ -368,10 +376,11 @@ export default function App() {
               onOpenRawJson={() => setIsRawJsonOpen(true)}
               onRetestLatency={handleRetestLatency}
             />
-            </ErrorBoundary>
+            </ErrorBoundary></div>
 
             {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
             {currentDetails.dnsData && (
+              <div className="bento-item md:col-span-2 xl:col-span-2">
               <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns">
               <DomainDNSCard
                 lang={lang}
@@ -380,9 +389,11 @@ export default function App() {
                 onSelectIP={handleSearchAndScroll}
               />
               </ErrorBoundary>
+              </div>
             )}
 
             {/* WHOIS/RDAP + SSL certificate */}
+            <div className="bento-item md:col-span-2 xl:col-span-6">
             <ErrorBoundary lang={lang} label="pro-insights">
             <ProInsights
               target={currentDetails.queriedDomain || currentDetails.ip}
@@ -390,8 +401,10 @@ export default function App() {
               lang={lang}
             />
             </ErrorBoundary>
+            </div>
 
             {/* Compare with a second host */}
+            <div className="bento-item md:col-span-2 xl:col-span-4">
             <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare">
             <CompareCard
               current={currentDetails}
@@ -399,11 +412,12 @@ export default function App() {
               lang={lang}
             />
             </ErrorBoundary>
+            </div>
 
-            <div className="no-print flex justify-end">
+            <div className="no-print bento-item md:col-span-2 xl:col-span-2 flex items-start justify-end">
               <button
                 onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-white text-sm font-semibold transition-colors cursor-pointer"
+                className="btn-gradient flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-sky-500/25 transition-all hover:-translate-y-px cursor-pointer"
               >
                 <Printer className="h-4 w-4" />
                 {t(lang, 'printPdf')}
@@ -412,7 +426,8 @@ export default function App() {
 
             {currentDetails.queriedDomain && (
               <>
-                <ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score"><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary>
+                <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score"><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary></div>
+                <div className="bento-item md:col-span-1 xl:col-span-2">
                 <ErrorBoundary key={`prop-${currentDetails.queriedDomain}`} lang={lang} label="propagation">
                 <PropagationCard
                   domain={currentDetails.queriedDomain}
@@ -420,6 +435,8 @@ export default function App() {
                   onSummary={setPropagationSummary}
                 />
                 </ErrorBoundary>
+                </div>
+                <div className="bento-item md:col-span-1 xl:col-span-2">
                 <ErrorBoundary key={`sub-${currentDetails.queriedDomain}`} lang={lang} label="subdomains">
                 <SubdomainCard
                   domain={currentDetails.queriedDomain}
@@ -427,13 +444,15 @@ export default function App() {
                   onSelect={handleSearchAndScroll}
                 />
                 </ErrorBoundary>
+                </div>
               </>
             )}
 
-            <ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary>
-            <ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary>
+            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
+            <div className="bento-item md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
 
             {/* Interactive Leaflet Map */}
+            <div className="bento-item md:col-span-2 xl:col-span-4">
             <ErrorBoundary lang={lang} label="map">
             <Suspense fallback={<div className="h-80 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading map', 'ম্যাপ লোড হচ্ছে')} />}>
             <InteractiveMap
@@ -448,14 +467,16 @@ export default function App() {
             />
             </Suspense>
             </ErrorBoundary>
+            </div>
 
             {/* Geolocation Deep-Dive Grid */}
-            <ErrorBoundary lang={lang} label="geo"><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary>
+            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="geo"><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
 
             {/* Network, ISP, and ASN Grid */}
-            <ErrorBoundary lang={lang} label="network"><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary>
+            <div className="bento-item md:col-span-1 xl:col-span-3"><ErrorBoundary lang={lang} label="network"><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
 
             {/* Cloudflare Edge Trace & Live Latency */}
+            <div className="bento-item md:col-span-2 xl:col-span-3">
             <ErrorBoundary lang={lang} label="edge">
             <CloudflareEdgeCard
               lang={lang}
@@ -465,9 +486,10 @@ export default function App() {
               isRetesting={isRetestingLatency}
             />
             </ErrorBoundary>
+            </div>
 
             {/* Client Device & Browser Diagnostics */}
-            <ErrorBoundary lang={lang} label="device"><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary>
+            <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device"><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
           </div>
         )}
       </main>
@@ -484,11 +506,11 @@ export default function App() {
       )}
 
       {/* Footer */}
-      <footer className="no-print w-full border-t border-slate-200 bg-white mt-12 py-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+      <footer className="no-print w-full border-t border-slate-200/70 bg-white/70 backdrop-blur-md mt-12 py-8">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
-            <Globe2 className="h-4 w-4 text-blue-600" />
-            <span className="font-semibold text-slate-800">IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
+            <Globe2 className="h-4 w-4 text-sky-600" />
+            <span className="font-semibold text-slate-800">CheckHost — IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
             <span>•</span>
             <span>{pick(lang, 'Real-time Network Diagnostics', 'রিয়েল-টাইম নেটওয়ার্ক ডায়াগনস্টিক্স')}</span>
           </div>

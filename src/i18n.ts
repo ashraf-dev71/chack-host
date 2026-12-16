@@ -3,7 +3,9 @@ export type Lang = 'en' | 'bn';
 const en = {
   refresh: 'Refresh',
   current: 'Current',
-  lookup: 'Lookup',
+  lookup: 'Check',
+  heroTitle: 'IP, Domain & DNS — all in one place',
+  heroSubtitle: 'WHOIS, SSL, DNS records, propagation, email score and leak checks — one search, full picture.',
   share: 'Share',
   copied: 'Copied!',
   myIp: 'My IP',
@@ -36,7 +38,9 @@ const en = {
 const bn: typeof en = {
   refresh: 'রিফ্রেশ',
   current: 'বর্তমান',
-  lookup: 'খুঁজুন',
+  lookup: 'চেক করুন',
+  heroTitle: 'IP, ডোমেইন ও DNS — সব এক জায়গায়',
+  heroSubtitle: 'WHOIS, SSL, DNS রেকর্ড, প্রোপাগেশন, ইমেইল স্কোর আর লিক চেক — এক খোঁজেই পুরো ছবি।',
   share: 'শেয়ার',
   copied: 'কপি হয়েছে!',
   myIp: 'আমার IP',

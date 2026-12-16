@@ -73,7 +73,7 @@ export function SearchHeader({
   return (
     <div className="no-print w-full space-y-3">
       {/* Search Input Bar */}
-      <form onSubmit={handleSubmit} className="relative flex items-center w-full">
+      <form onSubmit={handleSubmit} className="search-shell relative flex items-center w-full gap-2 rounded-[14px] border border-slate-200/80 bg-white/90 backdrop-blur-md p-1.5 shadow-xl shadow-sky-500/5">
         <div className="relative flex-1 flex items-center">
           <div className="absolute left-4 text-slate-400 pointer-events-none flex items-center">
             <Search className="h-5 w-5 text-slate-400" />
@@ -88,7 +88,7 @@ export function SearchHeader({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="w-full pl-11 pr-10 py-3.5 bg-white hover:border-slate-300 text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-xl border border-slate-200 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 shadow-sm outline-none transition-all font-mono"
+            className="w-full pl-11 pr-10 py-3 bg-transparent text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-[10px] border border-transparent focus:border-sky-400 focus:ring-2 focus:ring-sky-500/15 outline-none transition-all font-mono"
           />
           {inputVal && (
             <button
@@ -103,12 +103,12 @@ export function SearchHeader({
           )}
         </div>
 
-        <div className="ml-2 flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             id="search-submit-btn"
             type="submit"
             disabled={isLoading || !inputVal.trim()}
-            className="px-4 sm:px-6 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm transition-all shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
+            className="btn-gradient px-4 sm:px-6 py-3 rounded-[10px] text-white font-bold text-sm transition-all shadow-md shadow-sky-500/25 hover:shadow-lg hover:shadow-sky-500/30 hover:-translate-y-px active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
           >
             {isLoading ? (
               <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -123,7 +123,7 @@ export function SearchHeader({
               id="copy-share-link-btn"
               type="button"
               onClick={handleCopyShareLink}
-              className="px-3 sm:px-4 py-3.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs sm:text-sm font-medium transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              className="px-3 sm:px-4 py-3 rounded-[10px] bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
               title={pick(lang, 'Copy a shareable link to this lookup', 'এই খোঁজের শেয়ারযোগ্য লিংক কপি করুন')}
             >
               {linkCopied ? <Check className="h-4 w-4 text-emerald-600" /> : <Link2 className="h-4 w-4 text-emerald-600" />}
@@ -139,7 +139,7 @@ export function SearchHeader({
                 setInputVal('');
                 onResetMyIP();
               }}
-              className="px-3 sm:px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm font-medium transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              className="px-3 sm:px-4 py-3 rounded-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
               title={pick(lang, 'Back to my live IP address', 'আমার লাইভ IP ঠিকানায় ফিরুন')}
             >
               <RotateCcw className="h-4 w-4 text-slate-500" />
@@ -152,7 +152,7 @@ export function SearchHeader({
       {/* Preset Quick Chips */}
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1">
         <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1">
-          <Compass className="h-3.5 w-3.5 text-blue-600" />
+          <Compass className="h-3.5 w-3.5 text-sky-600" />
           {pick(lang, 'Presets:', 'প্রিসেট:')}
         </span>
         {PRESETS.map((preset) => (
@@ -160,7 +160,7 @@ export function SearchHeader({
             key={preset.query}
             id={`preset-btn-${preset.query.replace(/[:.]/g, '-')}`}
             onClick={() => handlePreset(preset.query)}
-            className="text-xs px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200 shadow-xs transition-colors cursor-pointer flex items-center gap-1.5"
+            className="text-xs px-3 py-1.5 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-sky-700 hover:border-sky-300 border border-slate-200/80 shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
             title={`${preset.label} - ${lang === 'bn' ? preset.descBn : preset.desc}`}
           >
             <span className="font-semibold text-slate-800">{preset.label}</span>
@@ -180,7 +180,7 @@ export function SearchHeader({
             <button
               key={`${item.ip}-${idx}`}
               onClick={() => handlePreset(item.query)}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200 shadow-xs cursor-pointer font-mono text-[11px]"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-sky-700 hover:border-sky-300 border border-slate-200/80 shadow-xs cursor-pointer font-mono text-[11px]"
             >
               <span>{item.query}</span>
               {item.location && <span className="text-slate-400 text-[10px]">({item.location})</span>}

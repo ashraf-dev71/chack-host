@@ -147,3 +147,123 @@ html.dark { color-scheme: dark; }
 }
 .print-only { display: none; }
 @media print { .print-only { display: block; margin-bottom: 16px; } }
+
+/* ---- v2.2 modern design system (approved prototype tokens) ---- */
+:root {
+  --accent-sky: #0ea5e9;
+  --accent-teal: #14b8a6;
+  --accent-deep-sky: #0284c7;
+  --accent-deep-teal: #0d9488;
+  --card-radius: 16px;
+}
+.brand-gradient, .btn-gradient {
+  background-image: linear-gradient(135deg, var(--accent-sky), var(--accent-teal));
+}
+.btn-gradient {
+  background-image: linear-gradient(135deg, var(--accent-deep-sky), var(--accent-deep-teal));
+}
+.brand-text {
+  background: linear-gradient(135deg, var(--accent-deep-sky), var(--accent-deep-teal));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.app-shell {
+  background:
+    radial-gradient(900px 420px at 8% -60px, rgba(14,165,233,.14), transparent 60%),
+    radial-gradient(800px 380px at 95% -40px, rgba(20,184,166,.13), transparent 60%),
+    #f6f9fc;
+}
+html.dark .app-shell {
+  background:
+    radial-gradient(900px 420px at 8% -60px, rgba(14,165,233,.16), transparent 60%),
+    radial-gradient(800px 380px at 95% -40px, rgba(20,184,166,.14), transparent 60%),
+    #020617;
+}
+.hero-glow {
+  background:
+    radial-gradient(600px 220px at 20% 0%, rgba(14,165,233,.22), transparent 60%),
+    radial-gradient(500px 200px at 90% 0%, rgba(20,184,166,.20), transparent 60%);
+}
+html.dark .hero { background-color: rgba(15,23,42,.65) !important; }
+html.dark .search-shell { background-color: rgba(15,23,42,.85) !important; border-color: #334155 !important; }
+
+/* Desktop bento: use the width, kill the long single column */
+.bento-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+@media (min-width: 768px) {
+  .bento-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+}
+@media (min-width: 1280px) {
+  .bento-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1.25rem; }
+}
+.bento-item { min-width: 0; }
+.bento-item > * { height: 100%; }
+
+/* Unified modern cards across every surface */
+.bento-grid .bento-item > div,
+.bento-grid .bento-item > section {
+  border-radius: var(--card-radius);
+  box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 10px 30px -18px rgba(2,132,199,.22);
+}
+.bento-grid section.rounded-2xl,
+.bento-grid div.rounded-xl.bg-white,
+.bento-grid div.rounded-2xl.bg-white {
+  border-radius: var(--card-radius);
+}
+@media (hover: hover) {
+  .bento-grid .bento-item > div,
+  .bento-grid .bento-item > section {
+    transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease;
+  }
+  .bento-grid .bento-item:hover > div,
+  .bento-grid .bento-item:hover > section {
+    transform: translateY(-2px);
+    box-shadow: 0 2px 4px rgba(15,23,42,.05), 0 18px 38px -18px rgba(2,132,199,.30);
+  }
+}
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.hero, .bento-item { animation: rise-in .45s ease both; }
+.bento-item:nth-child(2) { animation-delay: .04s; }
+.bento-item:nth-child(3) { animation-delay: .08s; }
+.bento-item:nth-child(4) { animation-delay: .12s; }
+.bento-item:nth-child(5) { animation-delay: .16s; }
+.bento-item:nth-child(n+6) { animation-delay: .2s; }
+@media (prefers-reduced-motion: reduce) {
+  .hero, .bento-item { animation: none; }
+  .bento-grid .bento-item > div, .bento-grid .bento-item > section { transition: none; }
+  .bento-grid .bento-item:hover > div,
+  .bento-grid .bento-item:hover > section { transform: none; }
+}
+
+/* Accent unification: primary blue surfaces become sky/teal gradient */
+.bg-blue-600 { background-image: linear-gradient(135deg, var(--accent-deep-sky), var(--accent-deep-teal)); }
+.text-blue-600 { color: var(--accent-deep-sky) !important; }
+html.dark .text-blue-600 { color: #38bdf8 !important; }
+.focus\:border-blue-600:focus { border-color: var(--accent-sky) !important; }
+::selection { background: rgba(14,165,233,.25); }
+:focus-visible { outline: 2px solid rgba(14,165,233,.65); outline-offset: 2px; }
+
+/* Bigger map on desktop */
+@media (min-width: 1024px) {
+  #interactive-map-card:not(.fixed) > div:last-child { height: 460px; min-height: 460px; }
+}
+.leaflet-container { border-radius: 0 0 var(--card-radius) var(--card-radius); }
+
+/* Print: bento becomes a clean stacked report, no glows/hover/animation */
+@media print {
+  .app-shell, .hero { background: #fff !important; }
+  .hero { border: none !important; box-shadow: none !important; padding: 0 !important; }
+  .hero-copy, .hero-glow { display: none !important; }
+  .bento-grid { display: block; }
+  .bento-item { margin-bottom: 14px; animation: none; }
+  .bento-item > * { height: auto; box-shadow: none !important; transform: none !important; }
+  #interactive-map-card > div:last-child { height: 320px !important; min-height: 320px !important; }
+}

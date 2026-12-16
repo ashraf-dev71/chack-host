@@ -234,7 +234,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
       </div>
 
       {/* Quick Status Sub-grid */}
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {/* Location snippet */}
         <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100 flex items-start gap-3.5">
           <div className="p-2 rounded-lg bg-blue-50 text-blue-600 shrink-0">

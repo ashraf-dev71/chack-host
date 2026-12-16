@@ -163,7 +163,7 @@ export function CloudflareEdgeCard({
             {L('Edge Trace Metadata', 'Edge Trace মেটাডেটা')}
           </h3>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {/* Datacenter Colo */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Datacenter (Colo)', 'ডেটাসেন্টার (Colo)')}</span>

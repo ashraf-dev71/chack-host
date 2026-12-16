@@ -1,5 +1,6 @@
 // Logic tests for the pro-upgrade parsers. Run: node tests/pro.test.mjs
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import {
   daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
   parseSoaRecord, parseSrvRecord, parseCaaRecord,
@@ -400,4 +401,26 @@ check('user-agent order: iOS, Opera, Samsung', () => {
   assert.match(samsung.os, /^Android 14/);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions)`);
+check('v2.2 desktop bento + prototype tokens, no sample data', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const i18n = readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8');
+  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.match(app, /bento-grid/);
+  assert.match(app, /xl:col-span-4/);
+  assert.match(app, /xl:col-span-6/);
+  assert.match(app, /max-w-\[1440px\]/);
+  assert.match(css, /@media \(min-width: 1280px\)/);
+  assert.match(css, /#0ea5e9/);
+  assert.match(css, /#14b8a6/);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(app, /hero-glow pointer-events-none/);
+  assert.equal((i18n.match(/heroTitle:/g) || []).length, 2); // EN + BN
+  assert.equal((i18n.match(/heroSubtitle:/g) || []).length, 2);
+  assert.equal(pkg.version, '2.2.0');
+  assert.match(sw, /checkhost-v2\.2\.0-shell/);
+  for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake), fake);
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.2 design)`);

@@ -136,7 +136,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
         {items.map((item, index) => {
           const Icon = item.icon;
           return (
