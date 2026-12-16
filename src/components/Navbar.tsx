@@ -35,8 +35,17 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
           </div>
         </div>
 
+        {/* Desktop left status (brand lives in the sidebar on lg+) */}
+        <div className="hidden lg:flex items-center gap-2.5 min-w-0">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            LIVE · v2.3.1
+          </span>
+          <span className="text-xs text-slate-500 truncate">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</span>
+        </div>
+
         {/* Quick status badges & actions */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 ml-auto">
           {latency !== null && latency !== undefined && (
             <div 
               id="header-latency-badge"

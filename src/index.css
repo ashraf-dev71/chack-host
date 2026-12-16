@@ -272,7 +272,8 @@ html.dark .text-blue-600 { color: #38bdf8 !important; }
 html, body { max-width: 100%; }
 .app-shell { overflow-x: clip; }
 img, video, canvas, iframe { max-width: 100%; }
-.bento-item :where(p, span, code, pre, td, th) { overflow-wrap: anywhere; }
+/* spans excluded: overflow-wrap:anywhere was splitting IPs/badges/ms mid-token */
+.bento-item :where(p, code, pre, td, th) { overflow-wrap: anywhere; }
 .bento-item .overflow-x-auto { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
 /* Touch targets ≥40px wherever the primary pointer is coarse (phones/tablets) */
 @media (pointer: coarse) {
@@ -474,4 +475,45 @@ html.dark .bottom-nav { background: rgba(15,23,42,.85); }
   .sidebar-item, .score-ring { transition: none; }
   .sidebar-item:hover { transform: none; }
   .sidebar-live-dot { animation: none; }
+}
+
+/* ---- v2.3.1 live PC-check fixes ---- */
+/* Map tiles blank: Tailwind preflight img{max-width:100%} collapses Leaflet
+   tiles (their containing pane is 0-width) to 0px. Exempt map imagery. */
+.leaflet-container img,
+.leaflet-pane img,
+img.leaflet-tile {
+  max-width: none !important;
+  max-height: none !important;
+}
+/* Dark top bar / pills / chips: remap the translucent whites the dark layer missed */
+html.dark .bg-white\/70, html.dark .bg-white\/55,
+html.dark .bg-white\/80, html.dark .bg-white\/85,
+html.dark .bg-white\/90 {
+  background-color: rgba(15, 23, 42, .85) !important;
+}
+html.dark .bg-slate-50\/50, html.dark .bg-slate-200\/70 {
+  background-color: #1e293b !important;
+}
+html.dark header#settings-bar {
+  background-color: rgba(2, 6, 23, .8) !important;
+  border-bottom-color: #1e293b !important;
+}
+html.dark footer { background-color: rgba(2, 6, 23, .72) !important; border-top-color: #1e293b !important; }
+html.dark .bg-teal-50 { background-color: #042f2e !important; }
+html.dark .hover\:bg-teal-100:hover { background-color: #134e4a !important; }
+html.dark .text-teal-700 { color: #5eead4 !important; }
+html.dark .border-teal-200 { border-color: #115e59 !important; }
+html.dark .border-white\/60, html.dark .border-white\/70 { border-color: rgba(148,163,184,.3) !important; }
+/* No giant stretched blank card beside a tall neighbour */
+.bento-grid { align-items: start; }
+/* DNS tabs: visible scroll affordance instead of silently clipped tab */
+.dns-tabs { scrollbar-width: thin; scrollbar-color: rgba(139,92,246,.55) transparent; }
+.dns-tabs::-webkit-scrollbar { height: 6px; }
+.dns-tabs::-webkit-scrollbar-thumb { background: rgba(139,92,246,.55); border-radius: 999px; }
+.dns-tabs::-webkit-scrollbar-track { background: transparent; }
+@media print {
+  html.dark .bg-white\/70, html.dark .bg-white\/55, html.dark .bg-white\/80,
+  html.dark .bg-white\/85, html.dark .bg-white\/90, html.dark header#settings-bar,
+  html.dark footer { background-color: #fff !important; }
 }

@@ -219,14 +219,14 @@ export function DomainDNSCard({
       </div>
 
       {/* Record filter tabs */}
-      <div role="tablist" aria-label={L('DNS record types', 'DNS রেকর্ডের ধরন')} className="px-5 pt-3 border-b border-slate-100 bg-white flex items-center gap-1 overflow-x-auto no-scrollbar">
+      <div role="tablist" aria-label={L('DNS record types', 'DNS রেকর্ডের ধরন')} className="dns-tabs px-4 sm:px-5 pt-3 pb-1 border-b border-slate-100 bg-white flex items-center gap-1 overflow-x-auto">
         {tabs.map((t) => (
           <button
             key={t.id}
             role="tab"
             aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id)}
-            className={`px-3 py-2 text-xs font-medium rounded-t-lg transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 py-2 text-xs font-medium rounded-t-lg shrink-0 transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
               activeTab === t.id
                 ? 'border-blue-600 text-blue-600 font-bold bg-blue-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -269,10 +269,10 @@ export function DomainDNSCard({
                       key={`${ip}-${idx}`}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2 transition-colors"
                     >
-                      <div className="flex items-center gap-2 font-mono text-sm font-semibold text-slate-800">
-                        <span>{ip}</span>
+                      <div className="flex items-center gap-2 font-mono text-[13px] sm:text-sm font-semibold text-slate-800 min-w-0">
+                        <span className="whitespace-nowrap">{ip}</span>
                         {ip === primaryIP && (
-                          <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-sans font-medium">
+                          <span className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-sans font-medium whitespace-nowrap shrink-0">
                             {L('Active', 'সক্রিয়')}
                           </span>
                         )}
@@ -341,10 +341,10 @@ export function DomainDNSCard({
                       key={`${m.host}-${idx}`}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
                         <Mail className="h-3.5 w-3.5 text-amber-600 shrink-0" />
                         <div>
-                          <span className="font-mono text-xs font-semibold text-slate-800 block truncate">
+                          <span className="font-mono text-xs font-semibold text-slate-800 block truncate" title={m.host}>
                             {m.host}
                           </span>
                           {m.priority !== undefined && (
@@ -380,9 +380,9 @@ export function DomainDNSCard({
                       key={`${ns}-${idx}`}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2"
                     >
-                      <div className="flex items-center gap-2 font-mono text-xs font-semibold text-slate-800">
+                      <div className="flex items-center gap-2 font-mono text-xs font-semibold text-slate-800 min-w-0 flex-1">
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                        <span className="truncate">{ns}</span>
+                        <span className="truncate" title={ns}>{ns}</span>
                       </div>
                       <button
                         onClick={() => handleCopy(ns, `ns-${idx}`)}

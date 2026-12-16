@@ -179,7 +179,43 @@ check('i18n bn/en key coverage', () => {
   assert.ok(Object.values(STRINGS.bn).every((v) => v.trim().length > 0));
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3 ultra-modern design)`);
+
+check('v2.3.1 live PC-check fixes (map tiles, dark bar, wrapping, bento)', () => {
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
+  const map = readFileSync(new URL('../src/components/InteractiveMap.tsx', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../src/components/MainIPCard.tsx', import.meta.url), 'utf8');
+  const dns = readFileSync(new URL('../src/components/DomainDNSCard.tsx', import.meta.url), 'utf8');
+  // 1 map tiles exempt from preflight img max-width + tileerror fallback, pin kept
+  assert.match(css, /img\.leaflet-tile \{[\s\S]*?max-width: none !important/);
+  assert.match(map, /tileerror/);
+  assert.match(map, /setActiveTile\('esri_street'\)/);
+  assert.match(map, /pinGradient/);
+  // 2 dark top bar / pills / chips
+  assert.match(css, /html\.dark header#settings-bar/);
+  assert.match(css, /html\.dark \.bg-white\\\/70/);
+  assert.match(css, /html\.dark \.bg-white\\\/80/);
+  // 3 no mid-token wrapping: span removed from anywhere rule, nowrap on IP/badge/ms
+  assert.ok(!css.includes(':where(p, span, code, pre, td, th)'));
+  assert.match(main, /whitespace-nowrap">\s*\{latencyResult\.cloudflareLatency\} ms/);
+  assert.match(dns, /whitespace-nowrap">\{ip\}/);
+  assert.match(dns, /dns-tabs/);
+  assert.ok(!dns.includes('no-scrollbar'));
+  assert.match(css, /\.dns-tabs::?-webkit-scrollbar/);
+  // 4 bento rebalance + no stretched blank card
+  assert.match(app, /dnsData \? 'xl:col-span-3'/);
+  assert.match(css, /\.bento-grid \{ align-items: start; \}/);
+  assert.ok(!main.includes('xl:grid-cols-4'));
+  // 5 top bar spread on desktop
+  assert.match(navbar, /hidden lg:flex/);
+  assert.match(navbar, /ml-auto/);
+  // 6 sidebar footer version matches package
+  assert.match(sidebar, /LIVE · v2\.3\.1/);
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.1 live PC-check fixes)`);
 
 
 /* ---------- v2.1 bug-fix regressions ---------- */
@@ -440,8 +476,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.0');
-  assert.match(sw, /checkhost-v2\.3\.0-shell/);
+  assert.equal(pkg.version, '2.3.1');
+  assert.match(sw, /checkhost-v2\.3\.1-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -457,4 +493,4 @@ check('score ring + sparkline math (real/empty data)', () => {
   assert.deepEqual(bars, [25, 50, 100]);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3 ultra-modern design)`);
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.1 live PC-check fixes)`);

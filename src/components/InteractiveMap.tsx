@@ -97,6 +97,7 @@ export function InteractiveMap({
   const mapInstanceRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
+  const tileFallbackRef = useRef(false);
 
   const [mapMode, setMapMode] = useState<MapProviderMode>('leaflet');
   const [activeTile, setActiveTile] = useState<TileSource>('osm');
@@ -164,13 +165,19 @@ export function InteractiveMap({
         scrollWheelZoom: true,
       });
 
-      // Add tile layer
+      // Add tile layer (with one-shot fallback if the tile host fails)
       const layerConfig = TILE_LAYERS[activeTile];
       const tileLayer = L.tileLayer(layerConfig.url, {
         attribution: layerConfig.attribution,
         maxZoom: layerConfig.maxZoom,
         subdomains: layerConfig.subdomains || 'abc',
       }).addTo(map);
+      tileLayer.on('tileerror', () => {
+        if (!tileFallbackRef.current && activeTile === 'osm') {
+          tileFallbackRef.current = true;
+          setActiveTile('esri_street');
+        }
+      });
 
       tileLayerRef.current = tileLayer;
 
@@ -230,6 +237,12 @@ export function InteractiveMap({
       maxZoom: config.maxZoom,
       subdomains: config.subdomains || 'abc',
     }).addTo(map);
+    newLayer.on('tileerror', () => {
+      if (!tileFallbackRef.current && activeTile === 'osm') {
+        tileFallbackRef.current = true;
+        setActiveTile('esri_street');
+      }
+    });
 
     tileLayerRef.current = newLayer;
   }, [activeTile, mapMode]);

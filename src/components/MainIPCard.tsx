@@ -95,7 +95,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
               {isMyIP ? L('Your Public IP Address', 'আপনার পাবলিক IP ঠিকানা') : details.queriedDomain ? L('Domain Lookup', 'ডোমেইন খোঁজ') : L('Lookup IP Address', 'IP ঠিকানা খোঁজ')}
             </span>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 whitespace-nowrap shrink-0">
               {details.type}
             </span>
             {details.queriedDomain && (
@@ -145,7 +145,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান সমাধান হওয়া IP:')}</span>
-                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold flex items-center gap-1.5">
+                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold flex items-center gap-1.5 whitespace-nowrap">
                   <span className="h-2 w-2 rounded-full bg-blue-600"></span>
                   {details.ip}
                 </span>
@@ -237,7 +237,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
       </div>
 
       {/* Quick Status Sub-grid */}
-      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
         {/* Location snippet */}
         <div className="p-4 rounded-xl bg-slate-50/80 border border-slate-100 flex items-start gap-3.5">
           <div className="p-2 rounded-lg bg-blue-50 text-blue-600 shrink-0">
@@ -249,11 +249,11 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               <span className="text-xl shrink-0" role="img" aria-label={details.country}>
                 {details.countryFlag || '🌐'}
               </span>
-              <p className="text-sm font-semibold text-slate-800 truncate">
+              <p className="text-sm font-semibold text-slate-800 break-words" title={`${details.city}, ${details.country}`}>
                 {details.city}, {details.countryCode || details.country}
               </p>
             </div>
-            <p className="text-xs text-slate-500 truncate mt-0.5">
+            <p className="text-xs text-slate-500 break-words mt-0.5">
               {details.region} {details.postal ? `• ${details.postal}` : ''}
             </p>
           </div>
@@ -282,7 +282,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           </div>
           <div className="min-w-0">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('Local Timezone', 'স্থানীয় টাইমজোন')}</span>
-            <p className="text-sm font-semibold text-slate-800 truncate mt-0.5">
+            <p className="text-[13px] font-semibold text-slate-800 break-words mt-0.5" title={details.timezone.id}>
               {details.timezone.id}
             </p>
             <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
@@ -309,7 +309,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
             </div>
             <div className="flex items-center gap-2 mt-0.5">
               {latencyResult.cloudflareLatency !== null ? (
-                <span className="text-sm font-bold text-emerald-600 font-mono">
+                <span className="text-sm font-bold text-emerald-600 font-mono whitespace-nowrap">
                   {latencyResult.cloudflareLatency} ms
                 </span>
               ) : latencyResult.status === 'testing' ? (
@@ -317,7 +317,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               ) : (
                 <span className="text-xs text-slate-500 font-mono">{L('Check below', 'নিচে দেখুন')}</span>
               )}
-              <span className="text-[11px] text-slate-500">Cloudflare Edge</span>
+              <span className="text-[11px] text-slate-500 whitespace-nowrap">Cloudflare Edge</span>
             </div>
             {sparklineBars(latencySamples).length > 1 ? (
               <div className="latency-spark" role="img" aria-label={`${t(lang, 'latencyHistory')}: ${latencySamples.join(', ')} ms`}>

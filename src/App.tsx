@@ -383,7 +383,7 @@ export default function App() {
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
             {/* Primary Hero IP Details Card */}
-            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-4' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
+            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-3' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
             <MainIPCard
               lang={lang}
               details={currentDetails}
@@ -397,7 +397,7 @@ export default function App() {
 
             {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
             {currentDetails.dnsData && (
-              <div id="dns" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-2">
+              <div id="dns" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-3">
               <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns">
               <DomainDNSCard
                 lang={lang}
