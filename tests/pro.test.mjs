@@ -5,6 +5,7 @@ import {
   daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
   parseSoaRecord, parseSrvRecord, parseCaaRecord,
   parseSpf, parseDmarc, parseDkimRecord, parseShareQuery, buildShareUrl,
+  scoreRingPercent, sparklineBars,
 } from '../src/services/proLogic.ts';
 
 let pass = 0;
@@ -178,7 +179,7 @@ check('i18n bn/en key coverage', () => {
   assert.ok(Object.values(STRINGS.bn).every((v) => v.trim().length > 0));
 });
 
-console.log(`\nAll ${pass} tests passed`);
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3 ultra-modern design)`);
 
 
 /* ---------- v2.1 bug-fix regressions ---------- */
@@ -401,29 +402,59 @@ check('user-agent order: iOS, Opera, Samsung', () => {
   assert.match(samsung.os, /^Android 14/);
 });
 
-check('v2.2 desktop bento + prototype tokens, no sample data', () => {
+check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const i18n = readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8');
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
+  const search = readFileSync(new URL('../src/components/SearchHeader.tsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  // bento + all-device preserved
   assert.match(app, /bento-grid/);
   assert.match(app, /xl:col-span-4/);
-  assert.match(app, /xl:col-span-6/);
   assert.match(app, /max-w-\[1440px\]/);
   assert.match(css, /@media \(min-width: 1280px\)/);
-  assert.match(css, /#0ea5e9/);
-  assert.match(css, /#14b8a6/);
-  assert.match(css, /prefers-reduced-motion/);
-  assert.match(app, /hero-glow pointer-events-none/);
-  assert.equal((i18n.match(/heroTitle:/g) || []).length, 2); // EN + BN
-  assert.equal((i18n.match(/heroSubtitle:/g) || []).length, 2);
-  assert.equal(pkg.version, '2.2.0');
-  assert.match(sw, /checkhost-v2\.2\.0-shell-r2/);
   assert.match(css, /pointer: coarse/);
   assert.match(css, /overflow-x: clip/);
-  assert.match(css, /max-height: 500px/);
-  for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake), fake);
+  assert.match(css, /prefers-reduced-motion/);
+  assert.match(app, /hero-glow pointer-events-none/);
+  // aurora tokens
+  for (const tok of ['#06b6d4', '#8b5cf6', '#ec4899', 'rgba(168,85,247,.28)', 'rgba(6,182,212,.28)'])
+    assert.ok(css.includes(tok), tok);
+  assert.match(css, /--card-radius: 18px/);
+  // sidebar nav targets all exist as section ids in App/Navbar
+  const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk'])
+    assert.ok(app.includes(`id="${id}"`), id);
+  assert.ok(navbar.includes('id="settings-bar"'));
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'settings-bar'])
+    assert.ok(sidebar.includes(`'${id}'`), id);
+  assert.match(sidebar, /IntersectionObserver/);
+  assert.match(css, /\.bottom-nav/);
+  assert.match(css, /@media print \{[\s\S]*\.sidebar, \.bottom-nav \{ display: none/);
+  // Ctrl/Cmd+K command search
+  assert.match(search, /ctrlKey \|\| e\.metaKey/);
+  assert.match(search, /ip-search-input/);
+  assert.match(search, /Ctrl K/);
+  // i18n EN+BN for new strings
+  for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
+    assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
+  assert.equal(pkg.version, '2.3.0');
+  assert.match(sw, /checkhost-v2\.3\.0-shell/);
+  for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.2 design)`);
+check('score ring + sparkline math (real/empty data)', () => {
+  assert.equal(scoreRingPercent(86), 86);
+  assert.equal(scoreRingPercent(140), 100);
+  assert.equal(scoreRingPercent(-5), 0);
+  assert.equal(scoreRingPercent(NaN), 0);
+  assert.deepEqual(sparklineBars([]), []);
+  assert.deepEqual(sparklineBars([null, undefined, 0, NaN]), []);
+  assert.deepEqual(sparklineBars([50]), [100]);
+  const bars = sparklineBars([10, 20, 40]);
+  assert.deepEqual(bars, [25, 50, 100]);
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3 ultra-modern design)`);

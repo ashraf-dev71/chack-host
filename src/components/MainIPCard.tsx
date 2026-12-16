@@ -14,12 +14,14 @@ import {
   Globe
 } from 'lucide-react';
 import { IPDetails, LatencyTestResult } from '../types';
-import { pick, type Lang } from '../i18n';
+import { pick, t, type Lang } from '../i18n';
+import { sparklineBars } from '../services/proLogic';
 
 interface MainIPCardProps {
   details: IPDetails;
   isMyIP: boolean;
   latencyResult: LatencyTestResult;
+  latencySamples?: number[];
   onOpenRawJson: () => void;
   onRetestLatency: () => void;
   lang?: Lang;
@@ -29,6 +31,7 @@ export function MainIPCard({
   details,
   isMyIP,
   latencyResult,
+  latencySamples = [],
   onOpenRawJson,
   onRetestLatency,
   lang = 'en',
@@ -316,6 +319,15 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               )}
               <span className="text-[11px] text-slate-500">Cloudflare Edge</span>
             </div>
+            {sparklineBars(latencySamples).length > 1 ? (
+              <div className="latency-spark" role="img" aria-label={`${t(lang, 'latencyHistory')}: ${latencySamples.join(', ')} ms`}>
+                {sparklineBars(latencySamples).map((h, i) => (
+                  <i key={i} style={{ height: `${h}%` }} title={`${latencySamples[i]} ms`} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-400 mt-1">{t(lang, 'latencyNoSamples')}</p>
+            )}
             <div className="flex items-center gap-1.5 mt-0.5">
               {hasSecurityThreat ? (
                 <span className="inline-flex items-center gap-1 text-[11px] text-amber-700 font-medium">

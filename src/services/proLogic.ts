@@ -751,3 +751,21 @@ export function parseUserAgent(uaInput: string): { browser: string; os: string }
   } else if (ua.includes('Linux')) os = 'Linux';
   return { browser, os };
 }
+
+/* ---------- v2.3 visual math (real data only) ---------- */
+/** Clamp an email score to a 0-100 ring percentage. */
+export function scoreRingPercent(score: number): number {
+  if (!Number.isFinite(score)) return 0;
+  return Math.min(100, Math.max(0, Math.round(score)));
+}
+
+/** Bar heights (%) for a latency sparkline from REAL samples.
+ *  Empty/invalid input returns [] so the UI shows an honest empty state. */
+export function sparklineBars(samples: Array<number | null | undefined>): number[] {
+  const clean = samples.filter(
+    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
+  );
+  if (!clean.length) return [];
+  const max = Math.max(...clean);
+  return clean.map((v) => Math.max(12, Math.round((v / max) * 100)));
+}

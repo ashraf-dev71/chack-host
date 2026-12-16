@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import type { IPDetails } from '../types';
 import { pick, t, type Lang } from '../i18n';
-import { csvCell, emailScore, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, type PropagationResult } from '../services/proLogic';
+import { csvCell, emailScore, scoreRingPercent, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, type PropagationResult } from '../services/proLogic';
 import { fetchPropagation, fetchRdap, fetchSslInfo, fetchSubdomains, fetchVisitorIps } from '../services/proService';
 import { fetchIPDetails, resolveDomainToIP, resolveReverseDNS, sanitizeInput } from '../services/ipService';
 
@@ -248,8 +248,13 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
     <section className={card}>
       <h2 className={h2}><MailCheck className="h-5 w-5 text-amber-600" />{t(lang, 'emailScore')}</h2>
       <div className="mt-3 flex items-center gap-4">
-        <div className={`text-4xl font-extrabold ${score >= 80 ? 'text-emerald-600' : score >= 50 ? 'text-amber-600' : 'text-rose-600'}`}>
-          {score}<span className="text-base text-slate-400">/100</span>
+        <div
+          className="score-ring"
+          role="img"
+          aria-label={`${t(lang, 'emailScore')}: ${score}/100`}
+          style={{ background: `conic-gradient(#06b6d4 0 ${scoreRingPercent(score)}%, rgba(148,163,184,.25) ${scoreRingPercent(score)}% 100%)` }}
+        >
+          <span className={score >= 80 ? 'text-emerald-600' : score >= 50 ? 'text-amber-600' : 'text-rose-600'}>{score}</span>
         </div>
         <div
           className="flex-1 h-3 rounded-full bg-slate-100 overflow-hidden"

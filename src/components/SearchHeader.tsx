@@ -41,6 +41,21 @@ export function SearchHeader({
     setInputVal(currentQuery || '');
   }, [currentQuery]);
 
+  // Ctrl/Cmd+K focuses the command search from anywhere.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        const input = document.getElementById('ip-search-input');
+        input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        (input as HTMLInputElement | null)?.focus();
+        (input as HTMLInputElement | null)?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   useEffect(() => {
     if (!linkCopied) return;
     const timer = setTimeout(() => setLinkCopied(false), 2000);
@@ -73,7 +88,7 @@ export function SearchHeader({
   return (
     <div className="no-print w-full space-y-3">
       {/* Search Input Bar */}
-      <form onSubmit={handleSubmit} className="search-shell relative flex items-center w-full gap-2 rounded-[14px] border border-slate-200/80 bg-white/90 backdrop-blur-md p-1.5 shadow-xl shadow-sky-500/5">
+      <form onSubmit={handleSubmit} className="search-shell relative flex items-center w-full gap-2 rounded-[16px] border border-white/70 bg-white/85 backdrop-blur-xl p-1.5 shadow-2xl shadow-violet-500/15">
         <div className="relative flex-1 min-w-0 flex items-center">
           <div className="absolute left-4 text-slate-400 pointer-events-none flex items-center">
             <Search className="h-5 w-5 text-slate-400" />
@@ -88,7 +103,7 @@ export function SearchHeader({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="w-full min-w-0 pl-10 sm:pl-11 pr-9 sm:pr-10 py-3 bg-transparent text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-[10px] border border-transparent focus:border-sky-400 focus:ring-2 focus:ring-sky-500/15 outline-none transition-all font-mono"
+            className="w-full min-w-0 pl-10 sm:pl-11 pr-9 sm:pr-10 py-3 bg-transparent text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-[10px] border border-transparent focus:border-violet-400 focus:ring-2 focus:ring-violet-500/20 outline-none transition-all font-mono"
           />
           {inputVal && (
             <button
@@ -103,19 +118,20 @@ export function SearchHeader({
           )}
         </div>
 
+        <kbd className="kbd-chip hidden md:inline-flex" aria-hidden="true">Ctrl K</kbd>
         <div className="flex items-center gap-2 shrink-0">
           <button
             id="search-submit-btn"
             type="submit"
             disabled={isLoading || !inputVal.trim()}
-            className="btn-gradient px-3 sm:px-6 py-3 rounded-[10px] text-white font-bold text-sm transition-all shadow-md shadow-sky-500/25 hover:shadow-lg hover:shadow-sky-500/30 hover:-translate-y-px active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
+            className="btn-gradient px-3 sm:px-6 py-3 rounded-[12px] text-white font-bold text-sm transition-all shadow-md shadow-violet-500/30 hover:shadow-lg hover:shadow-violet-500/40 hover:-translate-y-px active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-2"
           >
             {isLoading ? (
               <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
             ) : (
               <Sparkles className="h-4 w-4 text-white" />
             )}
-            <span className="hidden sm:inline">{t(lang, 'lookup')}</span>
+            <span className="hidden sm:inline">{t(lang, 'lookup')} →</span>
           </button>
 
           {currentQuery && (
@@ -152,7 +168,7 @@ export function SearchHeader({
       {/* Preset Quick Chips */}
       <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1">
         <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1 mr-1">
-          <Compass className="h-3.5 w-3.5 text-sky-600" />
+          <Compass className="h-3.5 w-3.5 text-violet-600" />
           {pick(lang, 'Presets:', 'প্রিসেট:')}
         </span>
         {PRESETS.map((preset) => (
@@ -160,7 +176,7 @@ export function SearchHeader({
             key={preset.query}
             id={`preset-btn-${preset.query.replace(/[:.]/g, '-')}`}
             onClick={() => handlePreset(preset.query)}
-            className="text-xs px-3 py-1.5 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-sky-700 hover:border-sky-300 border border-slate-200/80 shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
+            className="text-xs px-3 py-1.5 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-violet-700 hover:border-violet-300 border border-slate-200/80 shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
             title={`${preset.label} - ${lang === 'bn' ? preset.descBn : preset.desc}`}
           >
             <span className="font-semibold text-slate-800">{preset.label}</span>
@@ -180,7 +196,7 @@ export function SearchHeader({
             <button
               key={`${item.ip}-${idx}`}
               onClick={() => handlePreset(item.query)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-sky-700 hover:border-sky-300 border border-slate-200/80 shadow-xs cursor-pointer font-mono text-[11px]"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-violet-700 hover:border-violet-300 border border-slate-200/80 shadow-xs cursor-pointer font-mono text-[11px]"
             >
               <span>{item.query}</span>
               {item.location && <span className="text-slate-400 text-[10px]">({item.location})</span>}

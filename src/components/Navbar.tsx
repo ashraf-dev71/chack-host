@@ -16,11 +16,11 @@ interface NavbarProps {
 
 export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onThemeChange, lang, onLangChange }: NavbarProps) {
   return (
-    <header className="no-print sticky top-0 z-40 w-full border-b border-slate-200/70 bg-white/80 backdrop-blur-xl">
+    <header id="settings-bar" className="no-print sticky top-0 z-40 w-full scroll-mt-24 border-b border-slate-200/60 bg-white/70 backdrop-blur-xl">
       <div className="max-w-[1440px] mx-auto px-2 sm:px-6 lg:px-10 min-h-16 py-2 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Brand logo */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-[9px] brand-gradient flex items-center justify-center shadow-md shadow-sky-500/25 text-white shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 lg:hidden">
+          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-[10px] brand-gradient flex items-center justify-center shadow-md shadow-violet-500/30 text-white shrink-0">
             <Globe2 className="h-5 w-5 text-white" />
           </div>
           <div>
@@ -50,7 +50,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
 
           {currentIP && (
             <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono">
-              <ShieldCheck className="h-3.5 w-3.5 text-sky-600" />
+              <ShieldCheck className="h-3.5 w-3.5 text-violet-600" />
               <span className="text-slate-500">{t(lang, 'current')}:</span>
               <span className="text-slate-900 font-semibold">{currentIP}</span>
             </div>
@@ -88,11 +88,11 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             id="nav-refresh-btn"
             onClick={onRefresh}
             disabled={isDetecting}
-            className="flex items-center gap-2 px-2 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-sky-300"
+            className="flex items-center gap-2 px-2 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
             title={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
             aria-label={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
           >
-            <RefreshCw className={`h-4 w-4 text-sky-600 ${isDetecting ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 text-violet-600 ${isDetecting ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline font-medium">{t(lang, 'refresh')}</span>
           </button>
         </div>

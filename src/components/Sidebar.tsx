@@ -1,0 +1,106 @@
+import { useEffect, useState } from 'react';
+import {
+  LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
+} from 'lucide-react';
+import { t, type Lang } from '../i18n';
+
+export const NAV_TARGETS = [
+  'dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'settings-bar',
+] as const;
+
+interface SidebarProps {
+  lang: Lang;
+}
+
+/** Desktop sidebar (icon rail on laptop, full labels on xl) + mobile bottom nav.
+ *  Every item scrolls to a real section; DNS falls back to focusing search
+ *  when no domain result (and therefore no DNS card) is on screen. */
+export function Sidebar({ lang }: SidebarProps) {
+  const [active, setActive] = useState<string>('dashboard');
+
+  const items = [
+    { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard') },
+    { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup') },
+    { id: 'dns', Icon: Network, label: t(lang, 'navDns') },
+    { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois') },
+    { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare') },
+    { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk') },
+    { id: 'settings-bar', Icon: Settings2, label: t(lang, 'navSettings') },
+  ];
+
+  useEffect(() => {
+    const sections = NAV_TARGETS
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => Boolean(el));
+    if (!sections.length || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) setActive(entry.target.id);
+        }
+      },
+      { rootMargin: '-30% 0px -55% 0px' },
+    );
+    sections.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, []);
+
+  const go = (id: string) => {
+    setActive(id);
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    // Section not rendered yet (e.g. DNS before a domain lookup):
+    // bring the user to the search box so the tool is one step away.
+    document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
+  };
+
+  return (
+    <>
+      <aside className="sidebar no-print" aria-label={t(lang, 'navDashboard')}>
+        <div className="sidebar-brand">
+          <div className="sidebar-tile" aria-hidden="true"><Globe2 className="h-5 w-5 text-white" /></div>
+          <span className="sidebar-brand-name">Check<span className="brand-text">Host</span></span>
+        </div>
+        <nav className="sidebar-nav">
+          {items.map(({ id, Icon, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => go(id)}
+              aria-current={active === id ? 'true' : undefined}
+              title={label}
+              className={`sidebar-item ${active === id ? 'sidebar-item-active' : ''}`}
+            >
+              <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+              <span className="sidebar-item-label">{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-foot">
+          <span className="sidebar-live-dot" aria-hidden="true" />
+          <span className="sidebar-item-label">LIVE · v2.3</span>
+        </div>
+      </aside>
+
+      <nav className="bottom-nav no-print" aria-label={t(lang, 'navDashboard')}>
+        {items.slice(0, 6).map(({ id, Icon, label }) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => go(id)}
+            aria-current={active === id ? 'true' : undefined}
+            aria-label={label}
+            className={`bottom-nav-item ${active === id ? 'bottom-nav-item-active' : ''}`}
+          >
+            <Icon className="h-5 w-5" aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+    </>
+  );
+}

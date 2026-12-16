@@ -3,7 +3,7 @@
      falling back to the cached app shell when offline.
    - Same-origin static assets: stale-while-revalidate.
    - Cross-origin / API requests: network only, never cached. */
-const CACHE = 'checkhost-v2.2.0-shell-r2';
+const CACHE = 'checkhost-v2.3.0-shell';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

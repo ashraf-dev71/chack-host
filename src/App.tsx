@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar, type ThemeChoice } from './components/Navbar';
+import { Sidebar } from './components/Sidebar';
 import { SearchHeader } from './components/SearchHeader';
 import { MainIPCard } from './components/MainIPCard';
 import { DomainDNSCard } from './components/DomainDNSCard';
@@ -56,6 +57,15 @@ export default function App() {
     status: 'idle',
   });
   const [deviceInfo, setDeviceInfo] = useState<ClientDeviceInfo>(() => getClientDeviceInfo());
+  // Real measured latency samples only (one per measure/retest) for the sparkline.
+  const [latencySamples, setLatencySamples] = useState<number[]>([]);
+  const recordLatency = useCallback((result: LatencyTestResult) => {
+    setLatencyResult(result);
+    const v = result.cloudflareLatency;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      setLatencySamples((prev) => [...prev, v].slice(-14));
+    }
+  }, []);
   
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRetestingLatency, setIsRetestingLatency] = useState<boolean>(false);
@@ -157,7 +167,7 @@ export default function App() {
         setCloudflareTrace(traceData.value);
       }
       if (latencyData.status === 'fulfilled') {
-        setLatencyResult(latencyData.value);
+        recordLatency(latencyData.value);
       }
       if (ipData.status === 'fulfilled') {
         myIPRef.current = ipData.value;
@@ -179,7 +189,7 @@ export default function App() {
     } finally {
       if (!preserveCurrent && seq === requestSeq.current) setIsLoading(false);
     }
-  }, []);
+  }, [recordLatency]);
 
   useEffect(() => {
     const sharedQuery = parseShareQuery(window.location.search);
@@ -279,7 +289,7 @@ export default function App() {
     setIsRetestingLatency(true);
     try {
       const latencies = await measureLatencies();
-      setLatencyResult(latencies);
+      recordLatency(latencies);
     } catch {
       // ignore
     } finally {
@@ -290,7 +300,9 @@ export default function App() {
   const isShowingMyIP = !activeQuery && currentDetails?.ip === myIPDetails?.ip;
 
   return (
-    <div className="app-shell min-h-screen flex flex-col text-slate-900 selection:bg-sky-100 selection:text-sky-900">
+    <div className="app-shell min-h-screen flex text-slate-900 selection:bg-violet-200 selection:text-violet-900">
+      <Sidebar lang={lang} />
+      <div className="content-column flex-1 min-w-0 flex flex-col">
       {/* Top Sticky Header */}
       <Navbar
         currentIP={myIPDetails?.ip}
@@ -306,12 +318,16 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 sm:py-8 space-y-5 sm:space-y-6">
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
-        <section className="hero relative overflow-hidden rounded-[20px] border border-slate-200/70 bg-white/60 backdrop-blur-md px-3 py-5 sm:px-8 sm:py-8 shadow-sm">
+        <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-6 sm:px-8 sm:py-10 shadow-xl shadow-violet-500/5">
           <div aria-hidden="true" className="hero-glow pointer-events-none absolute inset-0" />
           <div className="relative">
-            <div className="hero-copy mb-5 max-w-3xl">
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-slate-900">{t(lang, 'heroTitle')}</h1>
-              <p className="mt-2 text-sm sm:text-base text-slate-500">{t(lang, 'heroSubtitle')}</p>
+            <div className="hero-copy mb-6 max-w-3xl">
+              <p className="hero-kicker">{t(lang, 'heroKicker')}</p>
+              <h1 className="mt-2 text-[32px] leading-[1.05] sm:text-5xl font-extrabold tracking-tight text-slate-900">
+                {t(lang, 'heroTitle')}<br />
+                <span className="aurora-text">{t(lang, 'heroTitleAccent')}</span>
+              </h1>
+              <p className="mt-3 text-sm sm:text-base text-slate-500">{t(lang, 'heroSubtitle')}</p>
             </div>
         <SearchHeader
           onSearch={handleSearch}
@@ -367,12 +383,13 @@ export default function App() {
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
             {/* Primary Hero IP Details Card */}
-            <div className={`bento-item md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-4' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
+            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-4' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
             <MainIPCard
               lang={lang}
               details={currentDetails}
               isMyIP={isShowingMyIP}
               latencyResult={latencyResult}
+              latencySamples={latencySamples}
               onOpenRawJson={() => setIsRawJsonOpen(true)}
               onRetestLatency={handleRetestLatency}
             />
@@ -380,7 +397,7 @@ export default function App() {
 
             {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
             {currentDetails.dnsData && (
-              <div className="bento-item md:col-span-2 xl:col-span-2">
+              <div id="dns" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-2">
               <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns">
               <DomainDNSCard
                 lang={lang}
@@ -393,7 +410,7 @@ export default function App() {
             )}
 
             {/* WHOIS/RDAP + SSL certificate */}
-            <div className="bento-item md:col-span-2 xl:col-span-6">
+            <div id="ssl-whois" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-6">
             <ErrorBoundary lang={lang} label="pro-insights">
             <ProInsights
               target={currentDetails.queriedDomain || currentDetails.ip}
@@ -404,7 +421,7 @@ export default function App() {
             </div>
 
             {/* Compare with a second host */}
-            <div className="bento-item md:col-span-2 xl:col-span-4">
+            <div id="compare" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4">
             <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare">
             <CompareCard
               current={currentDetails}
@@ -417,7 +434,7 @@ export default function App() {
             <div className="no-print bento-item md:col-span-2 xl:col-span-2 flex items-start justify-end">
               <button
                 onClick={() => window.print()}
-                className="btn-gradient flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-sky-500/25 transition-all hover:-translate-y-px cursor-pointer"
+                className="btn-gradient flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-violet-500/25 transition-all hover:-translate-y-px cursor-pointer"
               >
                 <Printer className="h-4 w-4" />
                 {t(lang, 'printPdf')}
@@ -449,7 +466,7 @@ export default function App() {
             )}
 
             <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
-            <div className="bento-item md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
+            <div id="bulk" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
 
             {/* Interactive Leaflet Map */}
             <div className="bento-item md:col-span-2 xl:col-span-4">
@@ -509,7 +526,7 @@ export default function App() {
       <footer className="no-print w-full border-t border-slate-200/70 bg-white/70 backdrop-blur-md mt-12 py-8">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
-            <Globe2 className="h-4 w-4 text-sky-600" />
+            <Globe2 className="h-4 w-4 text-violet-600" />
             <span className="font-semibold text-slate-800">CheckHost — IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
             <span>•</span>
             <span>{pick(lang, 'Real-time Network Diagnostics', 'রিয়েল-টাইম নেটওয়ার্ক ডায়াগনস্টিক্স')}</span>
@@ -524,6 +541,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      </div>
     </div>
   );
 }
