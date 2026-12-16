@@ -82,7 +82,7 @@ export function Sidebar({ lang }: SidebarProps) {
         </nav>
         <div className="sidebar-foot">
           <span className="sidebar-live-dot" aria-hidden="true" />
-          <span className="sidebar-item-label">LIVE · v2.3.1</span>
+          <span className="sidebar-item-label">LIVE · v2.3.2</span>
         </div>
       </aside>
 

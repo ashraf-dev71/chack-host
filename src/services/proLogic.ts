@@ -769,3 +769,79 @@ export function sparklineBars(samples: Array<number | null | undefined>): number
   const max = Math.max(...clean);
   return clean.map((v) => Math.max(12, Math.round((v / max) * 100)));
 }
+
+/* ---------- RDAP IANA bootstrap resolution (fallback when rdap.org fails) ----------
+   IANA bootstrap files (data.iana.org/rdap/{dns,ipv4,ipv6}.json, CORS *)
+   map TLDs / IP prefixes to registry RDAP base URLs. */
+function ipv4ToInt(ip: string): number | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  let n = 0;
+  for (const p of parts) {
+    if (!/^\d{1,3}$/.test(p) || Number(p) > 255) return null;
+    n = n * 256 + Number(p);
+  }
+  return n;
+}
+
+function expandIpv6(ip: string): number[] | null {
+  let s = ip.toLowerCase().split('%')[0];
+  if (s.includes('.')) {
+    const last = s.lastIndexOf(':');
+    const v4 = ipv4ToInt(s.slice(last + 1));
+    if (v4 === null) return null;
+    s = `${s.slice(0, last)}:${Math.floor(v4 / 65536).toString(16)}:${(v4 % 65536).toString(16)}`;
+  }
+  const [left, right] = s.split('::');
+  const l = left ? left.split(':') : [];
+  const r = right !== undefined && right ? right.split(':') : [];
+  if (right === undefined && l.length !== 8) return null;
+  const groups = [...l, ...Array(Math.max(0, 8 - l.length - r.length)).fill('0'), ...r];
+  if (groups.length !== 8) return null;
+  const nums = groups.map((g) => parseInt(g || '0', 16));
+  return nums.some((n) => Number.isNaN(n) || n > 0xffff) ? null : nums;
+}
+
+function ipInCidr(ip: string, cidr: string): boolean {
+  const [base, bitsRaw] = cidr.split('/');
+  const bits = Number(bitsRaw);
+  if (!base || Number.isNaN(bits)) return false;
+  if (ip.includes(':') || base.includes(':')) {
+    const a = expandIpv6(ip);
+    const b = expandIpv6(base);
+    if (!a || !b || bits < 0 || bits > 128) return false;
+    let remaining = bits;
+    for (let i = 0; i < 8 && remaining > 0; i++) {
+      const take = Math.min(16, remaining);
+      const mask = take === 16 ? 0xffff : (0xffff << (16 - take)) & 0xffff;
+      if ((a[i] & mask) !== (b[i] & mask)) return false;
+      remaining -= take;
+    }
+    return true;
+  }
+  const a = ipv4ToInt(ip);
+  const b = ipv4ToInt(base);
+  if (a === null || b === null || bits < 0 || bits > 32) return false;
+  if (bits === 0) return true;
+  const mask = (0xffffffff << (32 - bits)) >>> 0;
+  return ((a & mask) >>> 0) === ((b & mask) >>> 0);
+}
+
+/** Resolve registry RDAP base URL from an IANA bootstrap `services` array.
+ *  Prefers https bases. Returns null when no service covers the query. */
+export function rdapBootstrapBase(services: any, query: string, isIP: boolean): string | null {
+  if (!Array.isArray(services)) return null;
+  const q = query.trim().toLowerCase().replace(/\.$/, '');
+  const tld = isIP ? '' : q.split('.').pop() || '';
+  for (const svc of services) {
+    if (!Array.isArray(svc) || !Array.isArray(svc[0]) || !Array.isArray(svc[1])) continue;
+    const covered = isIP
+      ? svc[0].some((cidr: any) => typeof cidr === 'string' && ipInCidr(q, cidr))
+      : svc[0].some((t: any) => typeof t === 'string' && t.toLowerCase() === tld);
+    if (!covered) continue;
+    const bases = svc[1].filter((u: any) => typeof u === 'string' && u.startsWith('http'));
+    const base = bases.find((u: string) => u.startsWith('https://')) || bases[0];
+    if (base) return base.endsWith('/') ? base : `${base}/`;
+  }
+  return null;
+}

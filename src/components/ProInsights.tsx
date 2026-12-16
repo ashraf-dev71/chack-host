@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, CalendarClock, Lock, ScrollText, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Lock, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
 import type { RdapInfo, SslInfo } from '../types';
 import { fetchRdap, fetchSslInfo } from '../services/proService';
 import { pick, t, type Lang } from '../i18n';
@@ -47,17 +47,26 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [rdap, setRdap] = useState<LoadState<RdapInfo>>({ status: 'loading' });
   const [ssl, setSsl] = useState<LoadState<SslInfo>>({ status: 'loading' });
+  const [rdapRetry, setRdapRetry] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setRdap({ status: 'loading' });
-    fetchRdap(target, !isDomain)
-      .then((data) => !cancelled && setRdap({ status: 'ok', data }))
-      .catch((e: any) => !cancelled && setRdap({ status: 'error', message: e?.message || 'RDAP lookup failed.' }));
-    return () => {
-      cancelled = true;
-    };
-  }, [target, isDomain]);
+    fetchRdap(target, !isDomain, controller.signal)
+      .then((data) => !controller.signal.aborted && setRdap({ status: 'ok', data }))
+      .catch((e: any) => {
+        if (controller.signal.aborted || e?.name === 'AbortError') return;
+        const message =
+          e?.code === 'not-found'
+            ? L('No RDAP record found — this TLD may not publish RDAP, or it is not registered.', 'কোনো RDAP রেকর্ড পাওয়া যায়নি — এই TLD হয়তো RDAP প্রকাশ করে না, অথবা এটি নিবন্ধিত নয়।')
+            : e?.code === 'unreachable'
+              ? L('WHOIS lookup failed — RDAP servers are unreachable right now. Please retry.', 'WHOIS খোঁজা ব্যর্থ হয়েছে — RDAP সার্ভারে এখন পৌঁছানো যাচ্ছে না। আবার চেষ্টা করুন।')
+              : L('WHOIS lookup failed. Please retry.', 'WHOIS খোঁজা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।');
+        setRdap({ status: 'error', message });
+      });
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, isDomain, rdapRetry]);
 
   useEffect(() => {
     if (!isDomain) return;
@@ -89,9 +98,19 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
         <div className="mt-3">
           {rdap.status === 'loading' && <Skeleton lang={lang} />}
           {rdap.status === 'error' && (
-            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" /> {rdap.message}
-            </p>
+            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3">
+              <p className="flex gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" /> {rdap.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => setRdapRetry((n) => n + 1)}
+                className="mt-2.5 inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {L('Retry WHOIS', 'WHOIS আবার চেষ্টা করুন')}
+              </button>
+            </div>
           )}
           {rdap.status === 'ok' && rdap.data.kind === 'domain' && (
             <>
@@ -133,7 +152,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
               <Row label={L('Status', 'অবস্থা')} value={rdap.data.status.join(', ') || undefined} />
             </>
           )}
-          <p className="text-[11px] text-slate-400 mt-3">{L('Source: RDAP via rdap.org (registry data).', 'উৎস: rdap.org হয়ে RDAP (রেজিস্ট্রি ডেটা)।')}</p>
+          <p className="text-[11px] text-slate-400 mt-3">{L('Source: RDAP registry data via rdap.org, with IANA-bootstrap fallback.', 'উৎস: rdap.org হয়ে RDAP রেজিস্ট্রি ডেটা, IANA-বুটস্ট্র্যাপ ফলব্যাকসহ।')}</p>
         </div>
       </section>
 

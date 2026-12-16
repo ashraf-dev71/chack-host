@@ -6,12 +6,13 @@ import {
   parseDmarc,
   parseRdapDomain,
   parseRdapIp,
+  rdapBootstrapBase,
   parseSoaRecord,
   parseSpf,
   parseSrvRecord,
   selectCrtShCert,
   selectSslCert,
-} from './proLogic';
+} from './proLogic.ts';
 
 export const DKIM_SELECTORS = [
   'default',
@@ -29,35 +30,113 @@ export async function fetchWithTimeout(
   url: string,
   timeoutMs = 8000,
   init?: RequestInit,
+  externalSignal?: AbortSignal,
 ): Promise<Response> {
   const controller = new AbortController();
   // Keep the timer armed after headers arrive so a stalled response body
   // (res.json()/res.text()) also times out instead of hanging the card.
-  setTimeout(() => controller.abort(), timeoutMs);
-  return fetch(url, { ...init, signal: controller.signal });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) controller.abort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
+  }
 }
 
-/** WHOIS via RDAP (rdap.org bootstrap redirects to the registry; CORS-enabled). */
-export async function fetchRdap(query: string, isIP: boolean): Promise<RdapInfo> {
-  const path = isIP ? 'ip' : 'domain';
-  const res = await fetchWithTimeout(
-    `https://rdap.org/${path}/${encodeURIComponent(query)}`,
-    10000,
-    { headers: { accept: 'application/rdap+json' } },
-  );
-  if (res.status === 404) {
-    throw new Error(
-      isIP
-        ? 'No RDAP record found for this IP.'
-        : 'No RDAP record found — this TLD may not publish RDAP, or the domain is not registered.',
-    );
+/* ---------- WHOIS via RDAP, resilient ----------
+   Primary: rdap.org bootstrap (redirects to registry, CORS *).
+   Transient network/429/5xx failures retry once with backoff, then fall
+   back to the registry RDAP base resolved from IANA bootstrap files
+   (data.iana.org/rdap/{dns,ipv4,ipv6}.json — verified CORS * 2026-12-16,
+   as is rdap.verisign.com). 404 is a real "no record", never retried. */
+export type RdapErrorCode = 'not-found' | 'unreachable' | 'failed';
+export class RdapError extends Error {
+  code: RdapErrorCode;
+  constructor(code: RdapErrorCode, message: string) {
+    super(message);
+    this.code = code;
   }
-  if (!res.ok) throw new Error(`RDAP lookup failed (HTTP ${res.status}).`);
+}
+
+const rdapBootstrapCache = new Map<string, Promise<any[]>>();
+
+function fetchRdapBootstrap(kind: 'dns' | 'ipv4' | 'ipv6', signal?: AbortSignal): Promise<any[]> {
+  let cached = rdapBootstrapCache.get(kind);
+  if (!cached) {
+    cached = (async () => {
+      const res = await fetchWithTimeout(`https://data.iana.org/rdap/${kind}.json`, 8000, undefined, signal);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      return Array.isArray(data?.services) ? data.services : [];
+    })().catch((e) => {
+      rdapBootstrapCache.delete(kind);
+      throw e;
+    });
+    rdapBootstrapCache.set(kind, cached);
+  }
+  return cached;
+}
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    }, { once: true });
+  });
+}
+
+async function fetchRdapFrom(url: string, query: string, isIP: boolean, signal?: AbortSignal): Promise<RdapInfo> {
+  const res = await fetchWithTimeout(url, 10000, { headers: { accept: 'application/rdap+json' } }, signal);
+  if (res.status === 404) {
+    throw new RdapError('not-found', isIP
+      ? 'No RDAP record found for this IP.'
+      : 'No RDAP record found — this TLD may not publish RDAP, or the domain is not registered.');
+  }
+  if (!res.ok) throw new RdapError(res.status === 429 || res.status >= 500 ? 'unreachable' : 'failed', `RDAP lookup failed (HTTP ${res.status}).`);
   const data = await res.json();
   if (!data || typeof data !== 'object' || data.errorCode) {
-    throw new Error('RDAP registry returned no usable record for this query.');
+    throw new RdapError('failed', 'RDAP registry returned no usable record for this query.');
   }
   return isIP ? parseRdapIp(data, query) : parseRdapDomain(data, query);
+}
+
+export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSignal): Promise<RdapInfo> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  const path = isIP ? 'ip' : 'domain';
+  const primaryUrl = `https://rdap.org/${path}/${encodeURIComponent(query)}`;
+  let lastErr: any;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fetchRdapFrom(primaryUrl, query, isIP, signal);
+    } catch (e: any) {
+      if (signal?.aborted || e?.name === 'AbortError') throw e;
+      if (e instanceof RdapError && e.code !== 'unreachable') throw e;
+      lastErr = e; // network failure / timeout / 429 / 5xx: retry once
+      if (attempt === 0) await abortableSleep(700, signal);
+    }
+  }
+  // Fallback: IANA bootstrap → registry RDAP directly.
+  try {
+    const kind = !isIP ? 'dns' : query.includes(':') ? 'ipv6' : 'ipv4';
+    const services = await fetchRdapBootstrap(kind, signal);
+    const base = rdapBootstrapBase(services, query, isIP);
+    if (base) return await fetchRdapFrom(`${base}${path}/${encodeURIComponent(query)}`, query, isIP, signal);
+  } catch (e: any) {
+    if (signal?.aborted || e?.name === 'AbortError') throw e;
+    if (e instanceof RdapError && e.code === 'not-found') throw e;
+    lastErr = e;
+  }
+  throw new RdapError('unreachable',
+    `WHOIS lookup failed — RDAP servers are unreachable right now${lastErr?.message ? ` (${lastErr.message})` : ''}. Please retry.`);
 }
 
 /**
@@ -179,8 +258,8 @@ export { parseSoaRecord, parseSrvRecord, parseCaaRecord };
    Verified 2026-12-12 with Origin-header curl tests (Access-Control-Allow-Origin: *):
    Google, Cloudflare, AliDNS, DNS.SB. Quad9 dropped (RFC 8484 binary/HTTP2 only,
    no JSON API); AdGuard/NextDNS/doh.pub dropped (no CORS header). */
-import type { PropagationResult } from './proLogic';
-import { extractSubdomains } from './proLogic';
+import type { PropagationResult } from './proLogic.ts';
+import { extractSubdomains } from './proLogic.ts';
 
 export const DOH_RESOLVERS: { name: string; url: (name: string, type: string) => string }[] = [
   { name: 'Google', url: (n, t) => `https://dns.google/resolve?name=${encodeURIComponent(n)}&type=${t}` },

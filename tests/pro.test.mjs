@@ -5,8 +5,10 @@ import {
   daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
   parseSoaRecord, parseSrvRecord, parseCaaRecord,
   parseSpf, parseDmarc, parseDkimRecord, parseShareQuery, buildShareUrl,
-  scoreRingPercent, sparklineBars,
+  scoreRingPercent, sparklineBars, rdapBootstrapBase,
 } from '../src/services/proLogic.ts';
+import { fetchRdap } from '../src/services/proService.ts';
+import { readFileSync as readSrc } from 'node:fs';
 
 let pass = 0;
 const check = (name, fn) => { fn(); pass++; console.log('ok -', name); };
@@ -180,7 +182,7 @@ check('i18n bn/en key coverage', () => {
 });
 
 
-check('v2.3.1 live PC-check fixes (map tiles, dark bar, wrapping, bento)', () => {
+check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
@@ -212,10 +214,10 @@ check('v2.3.1 live PC-check fixes (map tiles, dark bar, wrapping, bento)', () =>
   assert.match(navbar, /hidden lg:flex/);
   assert.match(navbar, /ml-auto/);
   // 6 sidebar footer version matches package
-  assert.match(sidebar, /LIVE · v2\.3\.1/);
+  assert.match(sidebar, /LIVE · v2\.3\.2/);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.1 live PC-check fixes)`);
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.2 WHOIS resilience)`);
 
 
 /* ---------- v2.1 bug-fix regressions ---------- */
@@ -476,8 +478,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.1');
-  assert.match(sw, /checkhost-v2\.3\.1-shell/);
+  assert.equal(pkg.version, '2.3.2');
+  assert.match(sw, /checkhost-v2\.3\.2-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -493,4 +495,76 @@ check('score ring + sparkline math (real/empty data)', () => {
   assert.deepEqual(bars, [25, 50, 100]);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.1 live PC-check fixes)`);
+check('rdapBootstrapBase resolves domain TLD + IPv4/IPv6 prefixes, https preferred', () => {
+  const dns = [[['com', 'net'], ['https://rdap.verisign.com/com/v1/']], [['me'], ['http://rdap.example.me/', 'https://rdap.example.me/']]];
+  assert.equal(rdapBootstrapBase(dns, 'google.com', false), 'https://rdap.verisign.com/com/v1/');
+  assert.equal(rdapBootstrapBase(dns, 'x.me', false), 'https://rdap.example.me/');
+  assert.equal(rdapBootstrapBase(dns, 'x.zzz', false), null);
+  const v4 = [[['8.0.0.0/8'], ['https://rdap.arin.net/registry/']]];
+  assert.equal(rdapBootstrapBase(v4, '8.8.8.8', true), 'https://rdap.arin.net/registry/');
+  assert.equal(rdapBootstrapBase(v4, '9.9.9.9', true), null);
+  const v6 = [[['2001:4860::/32'], ['https://rdap.arin.net/registry/']]];
+  assert.equal(rdapBootstrapBase(v6, '2001:4860:4860::8888', true), 'https://rdap.arin.net/registry/');
+  assert.equal(rdapBootstrapBase(v6, '2606:4700:4700::1111', true), null);
+  assert.equal(rdapBootstrapBase(null, 'google.com', false), null);
+});
+
+check('WHOIS card has retry button + abort race guard (source)', () => {
+  const src = readSrc(new URL('../src/components/ProInsights.tsx', import.meta.url), 'utf8');
+  assert.match(src, /Retry WHOIS/);
+  assert.match(src, /WHOIS আবার চেষ্টা করুন/);
+  assert.match(src, /new AbortController\(\)/);
+  assert.match(src, /controller\.abort\(\)/);
+  assert.match(src, /setRdapRetry/);
+});
+
+// Async RDAP resilience checks with mocked fetch.
+{
+  const realFetch = globalThis.fetch;
+  const domainJson = { ldhName: 'GOOGLE.COM', status: [], events: [], nameservers: [] };
+  const okRes = (body) => ({ ok: true, status: 200, json: async () => body });
+  try {
+    // 1) Transient network failure -> retry succeeds.
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; if (calls === 1) throw new TypeError('Failed to fetch'); return okRes(domainJson); };
+    const info1 = await fetchRdap('google.com', false);
+    assert.equal(info1.kind, 'domain'); assert.equal(calls, 2);
+    pass++; console.log('ok - fetchRdap retries once on network failure');
+
+    // 2) rdap.org down twice -> IANA bootstrap fallback to registry.
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      if (String(url).includes('rdap.org')) throw new TypeError('Failed to fetch');
+      if (String(url).includes('data.iana.org/rdap/dns.json'))
+        return okRes({ services: [[['com'], ['https://rdap.verisign.com/com/v1/']]] });
+      if (String(url).includes('rdap.verisign.com')) return okRes(domainJson);
+      throw new Error('unexpected ' + url);
+    };
+    const info2 = await fetchRdap('google.com', false);
+    assert.equal(info2.kind, 'domain');
+    assert.ok(urls.some((u) => u.includes('data.iana.org/rdap/dns.json')), urls.join(' | '));
+    assert.ok(urls.some((u) => u === 'https://rdap.verisign.com/com/v1/domain/google.com'));
+    pass++; console.log('ok - fetchRdap falls back via IANA bootstrap');
+
+    // 3) 404 is not retried and stays honest not-found.
+    let calls3 = 0;
+    globalThis.fetch = async () => { calls3++; return { ok: false, status: 404, json: async () => ({}) }; };
+    await assert.rejects(fetchRdap('nope.example', false), (e) => e.code === 'not-found');
+    assert.equal(calls3, 1);
+    pass++; console.log('ok - fetchRdap 404 not-found, no retry');
+
+    // 4) Aborted signal: no fetch, AbortError (stale search cannot win).
+    let calls4 = 0;
+    globalThis.fetch = async () => { calls4++; return okRes(domainJson); };
+    const ac = new AbortController(); ac.abort();
+    await assert.rejects(fetchRdap('google.com', false, ac.signal), (e) => e.name === 'AbortError');
+    assert.equal(calls4, 0);
+    pass++; console.log('ok - fetchRdap respects abort signal');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.2 WHOIS resilience)`);
