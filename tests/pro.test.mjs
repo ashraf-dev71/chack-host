@@ -419,7 +419,10 @@ check('v2.2 desktop bento + prototype tokens, no sample data', () => {
   assert.equal((i18n.match(/heroTitle:/g) || []).length, 2); // EN + BN
   assert.equal((i18n.match(/heroSubtitle:/g) || []).length, 2);
   assert.equal(pkg.version, '2.2.0');
-  assert.match(sw, /checkhost-v2\.2\.0-shell/);
+  assert.match(sw, /checkhost-v2\.2\.0-shell-r2/);
+  assert.match(css, /pointer: coarse/);
+  assert.match(css, /overflow-x: clip/);
+  assert.match(css, /max-height: 500px/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake), fake);
 });
 

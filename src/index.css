@@ -267,3 +267,30 @@ html.dark .text-blue-600 { color: #38bdf8 !important; }
   .bento-item > * { height: auto; box-shadow: none !important; transform: none !important; }
   #interactive-map-card > div:last-child { height: 320px !important; min-height: 320px !important; }
 }
+
+/* ---- All-device compatibility: 320px phone → ultrawide ---- */
+html, body { max-width: 100%; }
+.app-shell { overflow-x: clip; }
+img, video, canvas, iframe { max-width: 100%; }
+.bento-item :where(p, span, code, pre, td, th) { overflow-wrap: anywhere; }
+.bento-item .overflow-x-auto { -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+/* Touch targets ≥40px wherever the primary pointer is coarse (phones/tablets) */
+@media (pointer: coarse) {
+  button, [role='tab'], a[href] { min-height: 40px; }
+  button { min-width: 40px; }
+  input, select, textarea { min-height: 44px; }
+  .leaflet-control-zoom a { width: 40px !important; height: 40px !important; line-height: 40px !important; }
+}
+/* Landscape phones: short viewport — compact hero, usable map/modal */
+@media (max-height: 500px) and (orientation: landscape) {
+  .hero { padding-top: 1rem !important; padding-bottom: 1rem !important; }
+  .hero-copy { margin-bottom: .75rem !important; }
+  .hero-copy h1 { font-size: 1.35rem !important; }
+  .hero-copy p { display: none; }
+  #interactive-map-card:not(.fixed) > div:last-child { height: 300px !important; min-height: 300px !important; }
+}
+/* Very small phones: tighter card padding so content never clips */
+@media (max-width: 380px) {
+  .bento-grid .bento-item > section,
+  .bento-grid .bento-item > div { padding-left: 1rem; padding-right: 1rem; }
+}

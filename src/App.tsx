@@ -304,9 +304,9 @@ export default function App() {
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-5 sm:space-y-6">
+      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 sm:py-8 space-y-5 sm:space-y-6">
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
-        <section className="hero relative overflow-hidden rounded-[20px] border border-slate-200/70 bg-white/60 backdrop-blur-md px-4 py-6 sm:px-8 sm:py-8 shadow-sm">
+        <section className="hero relative overflow-hidden rounded-[20px] border border-slate-200/70 bg-white/60 backdrop-blur-md px-3 py-5 sm:px-8 sm:py-8 shadow-sm">
           <div aria-hidden="true" className="hero-glow pointer-events-none absolute inset-0" />
           <div className="relative">
             <div className="hero-copy mb-5 max-w-3xl">
