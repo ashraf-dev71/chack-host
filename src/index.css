@@ -477,7 +477,7 @@ html.dark .bottom-nav { background: rgba(15,23,42,.85); }
   .sidebar-live-dot { animation: none; }
 }
 
-/* ---- v2.3.1 live PC-check fixes ---- */
+/* ---- live PC-check fixes ---- */
 /* Map tiles blank: Tailwind preflight img{max-width:100%} collapses Leaflet
    tiles (their containing pane is 0-width) to 0px. Exempt map imagery. */
 .leaflet-container img,

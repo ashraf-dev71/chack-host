@@ -1,6 +1,6 @@
 // Logic tests for the pro-upgrade parsers. Run: node tests/pro.test.mjs
 import assert from 'node:assert';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
   daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
   parseSoaRecord, parseSrvRecord, parseCaaRecord,
@@ -214,10 +214,10 @@ check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   assert.match(navbar, /hidden lg:flex/);
   assert.match(navbar, /ml-auto/);
   // 6 sidebar footer version matches package
-  assert.match(sidebar, /LIVE · v2\.3\.2/);
+  assert.match(sidebar, /LIVE · \{APP_VERSION_LABEL\}/);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.2 WHOIS resilience)`);
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.3 version single-source)`);
 
 
 /* ---------- v2.1 bug-fix regressions ---------- */
@@ -478,8 +478,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.2');
-  assert.match(sw, /checkhost-v2\.3\.2-shell/);
+  assert.equal(pkg.version, '2.3.3');
+  assert.match(sw, /checkhost-v2\.3\.3-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -567,4 +567,26 @@ check('WHOIS card has retry button + abort race guard (source)', () => {
 }
 
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.2 WHOIS resilience)`);
+check('version single source of truth, no hardcoded version labels in src', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const viteCfg = readFileSync(new URL('../vite.config.ts', import.meta.url), 'utf8');
+  const versionTs = readFileSync(new URL('../src/version.ts', import.meta.url), 'utf8');
+  const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
+  const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.match(viteCfg, /__APP_VERSION__/);
+  assert.match(viteCfg, /package\.json/);
+  assert.match(versionTs, /__APP_VERSION__/);
+  for (const ui of [navbar, sidebar]) assert.match(ui, /APP_VERSION_LABEL/);
+  assert.ok(sw.includes(`checkhost-v${pkg.version}-shell`), 'sw cache version');
+  assert.ok(readme.includes(`**v${pkg.version}**`), 'readme changelog version');
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(new URL(e.name + '/', dir)) : [new URL(e.name, dir)]);
+  for (const file of walk(new URL('../src/', import.meta.url))) {
+    assert.ok(!/v\d+\.\d+\.\d+/.test(readFileSync(file, 'utf8')),
+      `hardcoded version in ${file.pathname}`);
+  }
+});
+
+console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.3 version single-source)`);

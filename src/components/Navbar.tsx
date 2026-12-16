@@ -1,5 +1,6 @@
 import { Globe2, RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
+import { APP_VERSION_LABEL } from '../version';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
 
@@ -39,7 +40,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
         <div className="hidden lg:flex items-center gap-2.5 min-w-0">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            LIVE · v2.3.1
+            LIVE · {APP_VERSION_LABEL}
           </span>
           <span className="text-xs text-slate-500 truncate">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</span>
         </div>

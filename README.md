@@ -106,6 +106,7 @@ CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or av
 
 ## Changelog
 
+- **v2.3.3** — Version labels unified: sidebar and top bar now read the version from `package.json` at build time (single source of truth), fixing the top bar showing a stale version; regression test blocks hardcoded version strings in `src/`.
 - **v2.3.2** — WHOIS/RDAP resilience: transient rdap.org failures retry once with backoff, then fall back to the registry RDAP server resolved via IANA bootstrap (domain + IPv4/IPv6); WHOIS card gets an honest EN/BN error with a working Retry button; stale searches are aborted so old results never overwrite new ones.
 - **v2.3.1** — Live PC-check fixes: map tiles render again (Tailwind preflight was collapsing Leaflet tiles), dark top bar/pills/chips, no mid-token IP/badge wrapping, DNS tabs scroll visibly, bento rebalanced (no giant blank card), top bar spread on desktop.
 - **v2.3.0** — Ultra-modern redesign: desktop sidebar dashboard (icon rail on laptop, full labels on wide screens, bottom nav on phone/tablet) with scroll-to-section navigation, aurora cyan/violet/pink hero with gradient heading, Ctrl/Cmd+K command search, glass 18px-radius bento cards, animated email-score ring, real-sample latency sparkline (honest empty state, never fake data), glowing gradient map pin — in light/dark and English/বাংলা, all-device (320px phone → ultrawide), print stays a clean report without sidebar/aurora. All v2.2.0 features and saved settings preserved.

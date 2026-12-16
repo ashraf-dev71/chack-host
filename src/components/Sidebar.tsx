@@ -3,6 +3,7 @@ import {
   LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
 } from 'lucide-react';
 import { t, type Lang } from '../i18n';
+import { APP_VERSION_LABEL } from '../version';
 
 export const NAV_TARGETS = [
   'dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'settings-bar',
@@ -82,7 +83,7 @@ export function Sidebar({ lang }: SidebarProps) {
         </nav>
         <div className="sidebar-foot">
           <span className="sidebar-live-dot" aria-hidden="true" />
-          <span className="sidebar-item-label">LIVE · v2.3.2</span>
+          <span className="sidebar-item-label">LIVE · {APP_VERSION_LABEL}</span>
         </div>
       </aside>
 
