@@ -108,6 +108,8 @@ CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or av
 
 ## Changelog
 
+- **v2.3.7** — Full SEO: natural title/description, canonical, robots meta + robots.txt, sitemap.xml, llms.txt, hreflang en/bn, OG/Twitter cards with Shield Check logo, JSON-LD WebApplication (true facts, no fake ratings), crawler-visible static fallback with semantic H1 and project links.
+
 - **v2.3.6** — Shield Check logo everywhere: sidebar, mobile top bar, footer, print report header, favicon, PWA/maskable icons, Apple touch icon, OG/Twitter share image and README header (cyan→violet shield with white tick on dark tile; "Host" in violet).
 
 - **v2.3.5** — Raw JSON modal mobile fix: panel clamped to viewport (min-w-0, max-w calc(100vw-24px), max-h 100dvh-24px), header wraps with 40px Copy/Download/close targets, JSON wraps inside the panel, footer breaks; all modals/popovers audited (only dialog in app; map layer menu + Leaflet popup already clamped in v2.3.4).

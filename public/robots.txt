@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ip-checker.ashraf-dev71.tech/sitemap.xml

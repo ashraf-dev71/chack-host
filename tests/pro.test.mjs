@@ -479,8 +479,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.6');
-  assert.match(sw, /checkhost-v2\.3\.6-shell/);
+  assert.equal(pkg.version, '2.3.7');
+  assert.match(sw, /checkhost-v2\.3\.7-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -644,4 +644,20 @@ check('v2.3.6 shield check logo everywhere, old globe mark gone from brand', () 
   assert.match(css2, /\.brand-host \{ color: #8b5cf6; \}/);
   assert.ok(!css2.includes('.sidebar-tile'));
 });
-console.log(`\nAll ${pass} tests passed (v2.3.6 shield logo included)`);
+check('v2.3.7 SEO meta, robots, sitemap, llms, JSON-LD, static fallback', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const robots = readFileSync(new URL('../public/robots.txt', import.meta.url), 'utf8');
+  const sitemap = readFileSync(new URL('../public/sitemap.xml', import.meta.url), 'utf8');
+  const llms = readFileSync(new URL('../public/llms.txt', import.meta.url), 'utf8');
+  assert.match(html, /<title>CheckHost — IP Checker, DNS, WHOIS & SSL Lookup<\/title>/);
+  assert.match(html, /rel="canonical" href="https:\/\/ip-checker\.ashraf-dev71\.tech\//);
+  assert.match(html, /name="robots" content="index, follow/);
+  assert.match(html, /hreflang="bn"/); assert.match(html, /og:image/); assert.match(html, /twitter:image/);
+  assert.match(html, /"@type": "WebApplication"/);
+  assert.ok(!/aggregateRating|ratingValue/.test(html));
+  assert.match(html, /<h1>CheckHost/);
+  assert.match(robots, /Sitemap: https:\/\/ip-checker\.ashraf-dev71\.tech\/sitemap\.xml/);
+  assert.match(sitemap, /<loc>https:\/\/ip-checker\.ashraf-dev71\.tech\/<\/loc>/);
+  assert.match(llms, /# CheckHost/);
+});
+console.log(`\nAll ${pass} tests passed (v2.3.7 shield logo + SEO included)`);
