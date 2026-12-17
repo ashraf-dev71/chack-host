@@ -217,7 +217,7 @@ check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   assert.match(sidebar, /LIVE · \{APP_VERSION_LABEL\}/);
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.3 version single-source)`);
+
 
 
 /* ---------- v2.1 bug-fix regressions ---------- */
@@ -333,6 +333,7 @@ check('share query hardening', () => {
   assert.equal(parseShareQuery('?x=1'), '');
   assert.ok(parseShareQuery(`?q=${'a'.repeat(400)}`).length <= 253);
 });
+
 
 console.log(`\nAll ${pass} tests passed (with v2.1 regressions)`);
 
@@ -478,8 +479,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.3');
-  assert.match(sw, /checkhost-v2\.3\.3-shell/);
+  assert.equal(pkg.version, '2.3.4');
+  assert.match(sw, /checkhost-v2\.3\.4-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -589,4 +590,23 @@ check('version single source of truth, no hardcoded version labels in src', () =
   }
 });
 
-console.log(`\nAll ${pass} tests passed (with v2.1.1 regressions + v2.3.3 version single-source)`);
+
+
+check('v2.3.4 mobile clipping: layer menu/popup/topbar/bottom-nav fit phone widths', () => {
+  const map = readFileSync(new URL('../src/components/InteractiveMap.tsx', import.meta.url), 'utf8');
+  const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
+  const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  assert.match(map, /left-0 sm:left-auto sm:right-0/);
+  assert.match(map, /w-\[min\(15rem,calc\(100vw-2\.5rem\)\)\]/);
+  assert.match(map, /autoPanPadding/);
+  assert.match(map, /keepInView: true/);
+  assert.ok(!map.includes('min-width: 200px'));
+  for (const s of ["'Home'", "'IP'", "'SSL'", "'Compare'", "'Bulk'"]) assert.ok(sidebar.includes(s), s);
+  assert.match(sidebar, /aria-label=\{label\}/);
+  assert.ok(!css.includes('.bottom-nav-item span { max-width: 100%; overflow: hidden'));
+  assert.match(css, /\.leaflet-popup \{ max-width: calc\(100vw - 24px\)/);
+  assert.match(navbar, /max-\[380px\]:hidden/);
+  assert.match(navbar, /h-10 w-10 grid place-items-center/);
+});
+console.log(`\nAll ${pass} tests passed (v2.3.4 mobile clipping included)`);

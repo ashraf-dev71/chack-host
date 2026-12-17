@@ -106,6 +106,7 @@ CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or av
 
 ## Changelog
 
+- **v2.3.4** — Mobile map/top-bar/bottom-nav clipping fixes: map layer menu opens inside the viewport on phones (was clipped off the left edge), Leaflet popup auto-pans with responsive max width so coords/Open-in stay visible, top-bar controls are 40px tappable without squeezing (brand text hides under 380px), bottom-nav uses short labels (Home/IP/DNS/SSL/Compare/Bulk, full names in aria-labels) with no truncation at 320–430px.
 - **v2.3.3** — Version labels unified: sidebar and top bar now read the version from `package.json` at build time (single source of truth), fixing the top bar showing a stale version; regression test blocks hardcoded version strings in `src/`.
 - **v2.3.2** — WHOIS/RDAP resilience: transient rdap.org failures retry once with backoff, then fall back to the registry RDAP server resolved via IANA bootstrap (domain + IPv4/IPv6); WHOIS card gets an honest EN/BN error with a working Retry button; stale searches are aborted so old results never overwrite new ones.
 - **v2.3.1** — Live PC-check fixes: map tiles render again (Tailwind preflight was collapsing Leaflet tiles), dark top bar/pills/chips, no mid-token IP/badge wrapping, DNS tabs scroll visibly, bento rebalanced (no giant blank card), top bar spread on desktop.

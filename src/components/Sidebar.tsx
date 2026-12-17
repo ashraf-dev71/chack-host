@@ -20,13 +20,13 @@ export function Sidebar({ lang }: SidebarProps) {
   const [active, setActive] = useState<string>('dashboard');
 
   const items = [
-    { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard') },
-    { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup') },
-    { id: 'dns', Icon: Network, label: t(lang, 'navDns') },
-    { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois') },
-    { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare') },
-    { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk') },
-    { id: 'settings-bar', Icon: Settings2, label: t(lang, 'navSettings') },
+    { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard'), short: lang === 'bn' ? 'হোম' : 'Home' },
+    { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup'), short: 'IP' },
+    { id: 'dns', Icon: Network, label: t(lang, 'navDns'), short: 'DNS' },
+    { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois'), short: 'SSL' },
+    { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare'), short: lang === 'bn' ? 'তুলনা' : 'Compare' },
+    { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk'), short: lang === 'bn' ? 'বাল্ক' : 'Bulk' },
+    { id: 'settings-bar', Icon: Settings2, label: t(lang, 'navSettings'), short: lang === 'bn' ? 'সেটিংস' : 'Settings' },
   ];
 
   useEffect(() => {
@@ -88,7 +88,7 @@ export function Sidebar({ lang }: SidebarProps) {
       </aside>
 
       <nav className="bottom-nav no-print" aria-label={t(lang, 'navDashboard')}>
-        {items.slice(0, 6).map(({ id, Icon, label }) => (
+        {items.slice(0, 6).map(({ id, Icon, label, short }) => (
           <button
             key={id}
             type="button"
@@ -98,7 +98,7 @@ export function Sidebar({ lang }: SidebarProps) {
             className={`bottom-nav-item ${active === id ? 'bottom-nav-item-active' : ''}`}
           >
             <Icon className="h-5 w-5" aria-hidden="true" />
-            <span>{label}</span>
+            <span>{short}</span>
           </button>
         ))}
       </nav>

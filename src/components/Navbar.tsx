@@ -26,7 +26,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap">Check<span className="brand-text">Host</span></span>
+              <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-text">Host</span></span>
               <span className="hidden xs:inline-flex sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 max-[420px]:hidden">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 LIVE
@@ -78,7 +78,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
                 title={`${t(lang, 'theme')}: ${label}`}
                 aria-label={`${t(lang, 'theme')}: ${label}`}
                 aria-pressed={theme === value}
-                className={`p-1.5 sm:p-2 rounded-full cursor-pointer transition-all ${theme === value ? 'brand-gradient text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}
+                className={`h-10 w-10 grid place-items-center rounded-full cursor-pointer transition-all ${theme === value ? 'brand-gradient text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}
               >
                 <Icon className="h-4 w-4" />
               </button>
@@ -89,7 +89,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             onClick={() => onLangChange(lang === 'en' ? 'bn' : 'en')}
             title={t(lang, 'language')}
             aria-label={t(lang, 'language')}
-            className="px-2 sm:px-3 py-2 rounded-full text-xs font-bold bg-white/70 hover:bg-white text-slate-700 border border-slate-200/80 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-2 sm:px-3 min-h-10 rounded-full text-xs font-bold bg-white/70 hover:bg-white text-slate-700 border border-slate-200/80 transition-colors cursor-pointer whitespace-nowrap"
           >
             {lang === 'en' ? 'বাংলা' : 'EN'}
           </button>
@@ -98,7 +98,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             id="nav-refresh-btn"
             onClick={onRefresh}
             disabled={isDetecting}
-            className="flex items-center gap-2 px-2 sm:px-4 py-2 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
+            className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-10 min-w-10 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
             title={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
             aria-label={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
           >
