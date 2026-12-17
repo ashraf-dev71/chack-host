@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
+  FlaskConical,
 } from 'lucide-react';
 import { t, type Lang } from '../i18n';
 import { Logo } from './Logo';
@@ -12,18 +13,22 @@ export const NAV_TARGETS = [
 
 interface SidebarProps {
   lang: Lang;
+  route?: 'dashboard' | 'dns-lab';
+  onOpenDnsLab?: () => void;
+  onOpenSection?: (id: string) => void;
 }
 
 /** Desktop sidebar (icon rail on laptop, full labels on xl) + mobile bottom nav.
  *  Every item scrolls to a real section; DNS falls back to focusing search
  *  when no domain result (and therefore no DNS card) is on screen. */
-export function Sidebar({ lang }: SidebarProps) {
+export function Sidebar({ lang, route = 'dashboard', onOpenDnsLab, onOpenSection }: SidebarProps) {
   const [active, setActive] = useState<string>('dashboard');
 
   const items = [
     { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard'), short: lang === 'bn' ? 'হোম' : 'Home' },
     { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup'), short: 'IP' },
     { id: 'dns', Icon: Network, label: t(lang, 'navDns'), short: 'DNS' },
+    { id: 'dns-lab', Icon: FlaskConical, label: t(lang, 'navDnsLab'), short: 'Lab' },
     { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois'), short: 'SSL' },
     { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare'), short: lang === 'bn' ? 'তুলনা' : 'Compare' },
     { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk'), short: lang === 'bn' ? 'বাল্ক' : 'Bulk' },
@@ -31,6 +36,7 @@ export function Sidebar({ lang }: SidebarProps) {
   ];
 
   useEffect(() => {
+    if (route === 'dns-lab') { setActive('dns-lab'); return; }
     const sections = NAV_TARGETS
       .map((id) => document.getElementById(id))
       .filter((el): el is HTMLElement => Boolean(el));
@@ -45,9 +51,11 @@ export function Sidebar({ lang }: SidebarProps) {
     );
     sections.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, []);
+  }, [route]);
 
   const go = (id: string) => {
+    if (id === 'dns-lab') { setActive(id); onOpenDnsLab?.(); return; }
+    if (route === 'dns-lab') { setActive(id); onOpenSection?.(id); return; }
     setActive(id);
     const el = document.getElementById(id);
     if (el) {
@@ -89,7 +97,7 @@ export function Sidebar({ lang }: SidebarProps) {
       </aside>
 
       <nav className="bottom-nav no-print" aria-label={t(lang, 'navDashboard')}>
-        {items.slice(0, 6).map(({ id, Icon, label, short }) => (
+        {items.filter((i) => ['dashboard', 'ip-lookup', 'dns-lab', 'ssl-whois', 'compare', 'bulk'].includes(i.id)).map(({ id, Icon, label, short }) => (
           <button
             key={id}
             type="button"

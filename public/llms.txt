@@ -2,7 +2,7 @@
 
 > Free IP checker and network toolkit by Ashraf Hosen Jubaed (Bangladesh), in English and Bangla (বাংলা).
 
-CheckHost checks any IP address, domain or host in the browser: IP geolocation with a live map, DNS records (A, AAAA, MX, TXT, NS, CNAME, SOA, SRV, CAA), WHOIS/RDAP, SSL certificate status from certificate-transparency logs, email security (SPF, DKIM, DMARC, PTR) with a score, DNS propagation across public resolvers, subdomain discovery, host comparison, bulk checks, and IPv6/WebRTC leak checks. No sign-up; checks run client-side against public APIs.
+CheckHost checks any IP address, domain or host in the browser: IP geolocation with a live map, DNS records (A, AAAA, MX, TXT, NS, CNAME, SOA, SRV, CAA) plus a dedicated DNS Lab page (https://ip-checker.ashraf-dev71.tech/#/dns-lab) with all 17 record types, DNS health score, DNSSEC, email DNS deep dive, resolver speed race, propagation snapshots and reverse DNS, WHOIS/RDAP, SSL certificate status from certificate-transparency logs, email security (SPF, DKIM, DMARC, PTR) with a score, DNS propagation across public resolvers, subdomain discovery, host comparison, bulk checks, and IPv6/WebRTC leak checks. No sign-up; checks run client-side against public APIs.
 
 ## Links
 - Live tool: https://ip-checker.ashraf-dev71.tech/

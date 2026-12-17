@@ -15,6 +15,7 @@ import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
 import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
+import { DnsLabPage } from './components/DnsLabPage';
 import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
@@ -42,7 +43,8 @@ import {
   Zap, 
   Check,
   Info,
-  Printer
+  Printer,
+  FlaskConical
 } from 'lucide-react';
 
 const STORAGE_KEY = 'ip_checker_recent_searches_v1';
@@ -92,6 +94,42 @@ export default function App() {
     } catch { /* ignore */ }
     return (navigator.language || '').toLowerCase().startsWith('bn') ? 'bn' : 'en';
   });
+
+  // Dedicated DNS Lab page: #/dns-lab (optionally ?domain=example.com).
+  const parseRoute = () => {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#/dns-lab')) return { page: 'dashboard' as const, domain: '' };
+    const q = hash.split('?')[1] || '';
+    let domain = '';
+    try { domain = new URLSearchParams(q).get('domain') || ''; } catch { domain = ''; }
+    if (!domain) {
+      const rest = hash.replace('#/dns-lab', '').replace(/^\//, '').split('?')[0];
+      try { domain = decodeURIComponent(rest); } catch { domain = rest; }
+    }
+    return { page: 'dns-lab' as const, domain: domain.trim().slice(0, 253) };
+  };
+  const [route, setRoute] = useState(parseRoute);
+  useEffect(() => {
+    const onHash = () => {
+      setRoute(parseRoute());
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const openDnsLab = useCallback(() => {
+    const domain = currentDetails?.queriedDomain || activeQuery || '';
+    window.location.hash = domain
+      ? `#/dns-lab?domain=${encodeURIComponent(domain)}`
+      : '#/dns-lab';
+  }, [currentDetails, activeQuery]);
+  const openSection = useCallback((id: string) => {
+    window.location.hash = '';
+    window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }, []);
 
   useEffect(() => {
     try { localStorage.setItem('checkhost_theme', theme); } catch { /* ignore */ }
@@ -301,7 +339,7 @@ export default function App() {
 
   return (
     <div className="app-shell min-h-screen flex text-slate-900 selection:bg-violet-200 selection:text-violet-900">
-      <Sidebar lang={lang} />
+      <Sidebar lang={lang} route={route.page} onOpenDnsLab={openDnsLab} onOpenSection={openSection} />
       <div className="content-column flex-1 min-w-0 flex flex-col">
       {/* Top Sticky Header */}
       <Navbar
@@ -316,6 +354,13 @@ export default function App() {
       />
 
       {/* Main Content Area */}
+      {route.page === 'dns-lab' ? (
+        <DnsLabPage
+          key={route.domain || 'dns-lab'}
+          initialDomain={route.domain || currentDetails?.queriedDomain || activeQuery || ''}
+          onBack={() => openSection('dashboard')}
+        />
+      ) : (
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 sm:py-8 space-y-5 sm:space-y-6">
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
         <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-6 sm:px-8 sm:py-10 shadow-xl shadow-violet-500/5">
@@ -338,6 +383,15 @@ export default function App() {
           currentQuery={activeQuery}
           lang={lang}
         />
+            <button
+              type="button"
+              onClick={openDnsLab}
+              className="no-print mt-4 inline-flex items-center gap-2 min-h-11 px-4 rounded-full bg-white/80 hover:bg-white border border-violet-200 text-sm font-bold text-violet-700 shadow-sm transition-colors cursor-pointer"
+            >
+              <FlaskConical className="h-4 w-4" />
+              Open DNS Lab — full DNS testing
+              <span aria-hidden="true">→</span>
+            </button>
           </div>
         </section>
 
@@ -510,6 +564,7 @@ export default function App() {
           </div>
         )}
       </main>
+      )}
 
       {/* Raw JSON Modal */}
       {currentDetails && (

@@ -25,6 +25,7 @@ CheckHost is a client-side network intelligence dashboard for developers, sysadm
 | **SSL certificate** | Issuer, validity window, days remaining, and covered names from public certificate-transparency logs (Cert Spotter, crt.sh fallback) — browsers cannot read a site's live certificate |
 | **DNS security** | SPF, DMARC, DKIM (common selectors checked: default, google, selector1/2, k1, mail, dkim, s1, s2), and CAA pass/warning/missing summary |
 | **Share & compare** | Shareable `?q=<host>` links that auto-run the lookup, plus side-by-side comparison of two hosts/IPs |
+| **DNS Lab** | Dedicated page (`#/dns-lab`, English): all 17 record types (A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, CAA, PTR, HTTPS, SVCB, DS, DNSKEY, TLSA, SSHFP, NAPTR) with live TTL countdown, copy/dig/raw JSON, DNS health score with transparent breakdown, DNSSEC validation, wildcard + dangling-CNAME takeover-risk checks, email DNS deep dive (SPF lookup count vs the 10 limit, DMARC, DKIM common selectors, BIMI, MTA-STS, TLS-RPT), resolver speed race, propagation with snapshots/change compare, root vs www vs mail, reverse DNS with FCrDNS, and a custom DoH resolver query |
 | **DNS propagation** | Same record queried across Google, Cloudflare, AliDNS, and DNS.SB DoH resolvers (CORS-verified) with match/majority and propagation % |
 | **Subdomain finder** | Unique subdomains extracted from certificate-transparency logs (Cert Spotter / crt.sh) — discovered, not exhaustive, no brute-force |
 | **Email score** | Heuristic 0–100 deliverability score: MX 20, SPF 25, DMARC 25, DKIM 20, PTR 10, with per-item points and fix suggestions |
@@ -102,11 +103,13 @@ The production site uses the custom domain [ip-checker.ashraf-dev71.tech](https:
 
 ## Data and privacy
 
-Honest limits: SSL and subdomain data come from public certificate-transparency logs (browsers cannot read a live certificate, and CT subdomains are not exhaustive); DKIM is checked only for common selectors, so a custom selector can exist unseen; the email score is a heuristic; port scanning and uptime monitoring need a server and are not offered.
+Honest limits: the DNS Lab runs in the browser, so it cannot do AXFR zone transfers or query authoritative servers directly, propagation is resolver-based (not per-country), and DKIM is probed on common selectors only; SSL and subdomain data come from public certificate-transparency logs (browsers cannot read a live certificate, and CT subdomains are not exhaustive); DKIM is checked only for common selectors, so a custom selector can exist unseen; the email score is a heuristic; port scanning and uptime monitoring need a server and are not offered.
 
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 
 ## Changelog
+
+- **v2.4.0** — DNS Lab: dedicated English page at `#/dns-lab` (sidebar + mobile bottom-nav "Lab" + dashboard entry, deep-linkable with `?domain=`). All 17 record types via live DoH with TTL countdown/copy/dig/raw-JSON (viewport-clamped modal), transparent DNS health score (unknown checks excluded, never counted as pass), DNSSEC verdict (validated only with AD flag + DS/DNSKEY), wildcard probe, dangling-CNAME/subdomain-takeover risk warnings, email DNS deep dive (recursive SPF lookup count vs RFC 7208 limit of 10 with loop guard, DMARC tags, DKIM common selectors, BIMI, MTA-STS, TLS-RPT), real resolver speed race (Google/Cloudflare/AliDNS/DNS.SB, median of 3, HTTP overhead labelled), propagation with TTL per resolver + local snapshots and before/after change compare, root vs www vs mail compare, reverse DNS with FCrDNS for resolved and manual IPs, custom DoH JSON resolver with honest CORS errors. Dashboard and all existing features/settings preserved; Bangla UI unchanged outside the English-only lab. Service-worker cache bumped.
 
 - **v2.3.7** — Full SEO: natural title/description, canonical, robots meta + robots.txt, sitemap.xml, llms.txt, hreflang en/bn, OG/Twitter cards with Shield Check logo, JSON-LD WebApplication (true facts, no fake ratings), crawler-visible static fallback with semantic H1 and project links.
 
@@ -127,4 +130,4 @@ CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or av
 
 Released under the [MIT License](LICENSE).
 
-<!-- deploy retrigger 2026-12-17: v2.3.4 Pages publish -->
+<!-- deploy retrigger: DNS Lab release -->

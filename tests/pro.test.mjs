@@ -479,8 +479,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.7');
-  assert.match(sw, /checkhost-v2\.3\.7-shell/);
+  assert.equal(pkg.version, '2.4.0');
+  assert.match(sw, /checkhost-v2\.4\.0-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -660,4 +660,4 @@ check('v2.3.7 SEO meta, robots, sitemap, llms, JSON-LD, static fallback', () => 
   assert.match(sitemap, /<loc>https:\/\/ip-checker\.ashraf-dev71\.tech\/<\/loc>/);
   assert.match(llms, /# CheckHost/);
 });
-console.log(`\nAll ${pass} tests passed (v2.3.7 shield logo + SEO included)`);
+console.log(`\nAll ${pass} tests passed (v2.4.0 DNS Lab included)`);
