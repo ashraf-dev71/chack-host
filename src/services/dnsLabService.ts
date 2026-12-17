@@ -46,7 +46,18 @@ export async function dohQuery(
 ): Promise<DohResult> {
   const [google, cloudflare] = LAB_RESOLVERS;
   try {
-    return await dohFrom(cloudflare, name, type, signal);
+    const first = await dohFrom(cloudflare, name, type, signal);
+    // SERVFAIL/REFUSED can be resolver-specific — one Google retry before
+    // reporting an error. NXDOMAIN/NODATA are real answers, never retried.
+    if (first.status === 'error' && (first.rcode === 2 || first.rcode === 5)) {
+      try {
+        const second = await dohFrom(google, name, type, signal);
+        if (second.status !== 'error') return second;
+      } catch (e: any) {
+        if (isAbort(e, signal)) throw e;
+      }
+    }
+    return first;
   } catch (e: any) {
     if (isAbort(e, signal)) throw e;
     try {

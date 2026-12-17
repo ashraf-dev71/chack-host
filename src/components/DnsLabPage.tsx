@@ -213,7 +213,13 @@ export function DnsLabPage({ initialDomain, onBack }: {
   useEffect(() => {
     if (autoRanRef.current) return;
     autoRanRef.current = true;
-    if (initialDomain && sanitizeInput(initialDomain).isDomain) void run(initialDomain);
+    const initial = sanitizeInput(initialDomain);
+    if (initial.isDomain) void run(initialDomain);
+    else if (initial.isIP) {
+      setTab('reverse');
+      setManualIp(initial.clean);
+      void runReverseOnly(initial.clean);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -240,8 +246,12 @@ export function DnsLabPage({ initialDomain, onBack }: {
     if (!result) return;
     const snap = makeSnapshot(result.domain, Object.fromEntries(
       DNS_RECORD_TYPES.map((t) => [t, result.records[t].answers.map((a) => a.data)]),
-    ), result.fetchedAt);
-    const next = [snap, ...snapshots].slice(0, 20);
+    ), Date.now());
+    // Saving twice must not create duplicate keys / identical entries.
+    const deduped = snapshots.filter((x) =>
+      !(x.domain === snap.domain &&
+        JSON.stringify(x.records) === JSON.stringify(snap.records)));
+    const next = [snap, ...deduped].slice(0, 20);
     setSnapshots(next);
     try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(next)); } catch { /* quota */ }
   };
@@ -509,6 +519,9 @@ export function DnsLabPage({ initialDomain, onBack }: {
                       {r.answers.length === 0 && r.status !== 'error' && (
                         <p className="mt-2 text-xs text-slate-500">
                           {r.status === 'nxdomain' ? 'Domain does not exist.' : `No ${type} records.`}
+                          {type === 'SRV' && ' SRV usually lives under a service name (e.g. _sip._tcp) — this is the apex query.'}
+                          {type === 'TLSA' && ' TLSA usually lives under a port name (e.g. _443._tcp) — this is the apex query.'}
+                          {type === 'PTR' && ' PTR records live under in-addr.arpa/ip6.arpa — use the Reverse DNS tab for IPs.'}
                         </p>
                       )}
                       <ul className="mt-2 space-y-1.5">

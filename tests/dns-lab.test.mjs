@@ -314,4 +314,46 @@ await acheck('dohQuery: resolver timeout falls back, user cancel does not', asyn
   }
 });
 
+await acheck('dohQuery: SERVFAIL retries Google, NXDOMAIN does not', async () => {
+  const { dohQuery } = await import('../src/services/dnsLabService.ts');
+  const realFetch = globalThis.fetch;
+  let googleCalls = 0;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('cloudflare-dns.com')) {
+        return { ok: true, json: async () => ({ Status: 2 }) };
+      }
+      googleCalls++;
+      return { ok: true, json: async () => ({
+        Status: 0, Answer: [{ name: 'x.com.', type: 1, TTL: 60, data: '9.9.9.9' }],
+      }) };
+    };
+    const r = await dohQuery('x.com', 'A');
+    assert.equal(r.status, 'ok');
+    assert.equal(r.resolver, 'Google');
+    assert.equal(googleCalls, 1);
+
+    googleCalls = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('dns.google')) googleCalls++;
+      return { ok: true, json: async () => ({ Status: 3 }) };
+    };
+    const nx = await dohQuery('nope.example', 'A');
+    assert.equal(nx.status, 'nxdomain');
+    assert.equal(googleCalls, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+check('audit fixes present: snapshot dedupe, SRV/TLSA hint, IP deep link', () => {
+  const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(page, /deduped/);
+  assert.match(page, /_sip\._tcp/);
+  assert.match(page, /_443\._tcp/);
+  assert.match(page, /initial\.isIP/);
+  assert.match(app, /ip-search-input/);
+});
+
 console.log(`\nAll ${pass} DNS Lab tests passed (v2.4.0)`);

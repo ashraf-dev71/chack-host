@@ -127,7 +127,13 @@ export default function App() {
   const openSection = useCallback((id: string) => {
     window.location.hash = '';
     window.setTimeout(() => {
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else {
+        // Section not rendered yet (e.g. DNS before a domain lookup).
+        document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
+      }
     }, 80);
   }, []);
 
