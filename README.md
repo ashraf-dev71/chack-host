@@ -119,3 +119,5 @@ CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or av
 ## License
 
 Released under the [MIT License](LICENSE).
+
+<!-- deploy retrigger 2026-12-17: v2.3.4 Pages publish -->
