@@ -1,4 +1,6 @@
-# CheckHost
+<p align="center"><img src="public/icon.svg" alt="CheckHost Shield Check logo" width="96" height="96" /></p>
+
+# Check<span>Host</span>
 
 ### A fast, visual toolkit for understanding hosts, domains, and networks.
 
@@ -105,6 +107,8 @@ Honest limits: SSL and subdomain data come from public certificate-transparency 
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 
 ## Changelog
+
+- **v2.3.6** — Shield Check logo everywhere: sidebar, mobile top bar, footer, print report header, favicon, PWA/maskable icons, Apple touch icon, OG/Twitter share image and README header (cyan→violet shield with white tick on dark tile; "Host" in violet).
 
 - **v2.3.5** — Raw JSON modal mobile fix: panel clamped to viewport (min-w-0, max-w calc(100vw-24px), max-h 100dvh-24px), header wraps with 40px Copy/Download/close targets, JSON wraps inside the panel, footer breaks; all modals/popovers audited (only dialog in app; map layer menu + Leaflet popup already clamped in v2.3.4).
 - **v2.3.4** — Mobile map/top-bar/bottom-nav clipping fixes: map layer menu opens inside the viewport on phones (was clipped off the left edge), Leaflet popup auto-pans with responsive max width so coords/Open-in stay visible, top-bar controls are 40px tappable without squeezing (brand text hides under 380px), bottom-nav uses short labels (Home/IP/DNS/SSL/Compare/Bulk, full names in aria-labels) with no truncation at 320–430px.

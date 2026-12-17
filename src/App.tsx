@@ -17,6 +17,7 @@ import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
 import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { Logo } from './components/Logo';
 import {
   PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
 } from './components/ExtraCards';
@@ -39,7 +40,6 @@ import {
   RefreshCw, 
   ShieldCheck, 
   Zap, 
-  Globe2, 
   Check,
   Info,
   Printer
@@ -378,7 +378,7 @@ export default function App() {
           <div className="bento-grid">
             {/* Print-only report header (first in the printed report) */}
             <div className="print-only md:col-span-2 xl:col-span-6">
-              <h1>CheckHost {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h1>
+              <h1 className="flex items-center gap-2"><Logo className="h-7 w-7" />Check<span className="brand-host">Host</span> {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h1>
               <p>{pick(lang, 'Generated', 'তৈরি')}: {new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : undefined)}</p>
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
@@ -526,8 +526,8 @@ export default function App() {
       <footer className="no-print w-full border-t border-slate-200/70 bg-white/70 backdrop-blur-md mt-12 py-8">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
           <div className="flex items-center gap-2">
-            <Globe2 className="h-4 w-4 text-violet-600" />
-            <span className="font-semibold text-slate-800">CheckHost — IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
+            <Logo className="h-5 w-5" />
+            <span className="font-semibold text-slate-800">Check<span className="brand-host">Host</span> — IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
             <span>•</span>
             <span>{pick(lang, 'Real-time Network Diagnostics', 'রিয়েল-টাইম নেটওয়ার্ক ডায়াগনস্টিক্স')}</span>
           </div>

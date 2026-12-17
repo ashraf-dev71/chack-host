@@ -3,6 +3,7 @@ import {
   LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
 } from 'lucide-react';
 import { t, type Lang } from '../i18n';
+import { Logo } from './Logo';
 import { APP_VERSION_LABEL } from '../version';
 
 export const NAV_TARGETS = [
@@ -63,8 +64,8 @@ export function Sidebar({ lang }: SidebarProps) {
     <>
       <aside className="sidebar no-print" aria-label={t(lang, 'navDashboard')}>
         <div className="sidebar-brand">
-          <div className="sidebar-tile" aria-hidden="true"><Globe2 className="h-5 w-5 text-white" /></div>
-          <span className="sidebar-brand-name">Check<span className="brand-text">Host</span></span>
+          <Logo className="h-9 w-9" />
+          <span className="sidebar-brand-name">Check<span className="brand-host">Host</span></span>
         </div>
         <nav className="sidebar-nav">
           {items.map(({ id, Icon, label }) => (

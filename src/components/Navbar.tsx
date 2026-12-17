@@ -1,4 +1,5 @@
-import { Globe2, RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor } from 'lucide-react';
+import { RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor } from 'lucide-react';
+import { Logo } from './Logo';
 import { pick, t, type Lang } from '../i18n';
 import { APP_VERSION_LABEL } from '../version';
 
@@ -21,12 +22,10 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
       <div className="max-w-[1440px] mx-auto px-2 sm:px-6 lg:px-10 min-h-16 py-2 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Brand logo */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 lg:hidden">
-          <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-[10px] brand-gradient flex items-center justify-center shadow-md shadow-violet-500/30 text-white shrink-0">
-            <Globe2 className="h-5 w-5 text-white" />
-          </div>
+          <Logo className="h-8 w-8 sm:h-9 sm:w-9 drop-shadow-md" />
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-text">Host</span></span>
+              <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-host">Host</span></span>
               <span className="hidden xs:inline-flex sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 max-[420px]:hidden">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 LIVE

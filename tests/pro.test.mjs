@@ -479,8 +479,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.5');
-  assert.match(sw, /checkhost-v2\.3\.5-shell/);
+  assert.equal(pkg.version, '2.3.6');
+  assert.match(sw, /checkhost-v2\.3\.6-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -621,4 +621,27 @@ check('v2.3.5 raw JSON modal clamped to phone viewport, header wraps', () => {
   assert.ok(!modal.includes('max-w-3xl'));
   assert.ok(!modal.includes('max-h-[85vh]'));
 });
-console.log(`\nAll ${pass} tests passed (v2.3.5 modal clipping included)`);
+check('v2.3.6 shield check logo everywhere, old globe mark gone from brand', () => {
+  const logo = readFileSync(new URL('../src/components/Logo.tsx', import.meta.url), 'utf8');
+  const icon = readFileSync(new URL('../public/icon.svg', import.meta.url), 'utf8');
+  const mask = readFileSync(new URL('../public/icon-maskable.svg', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  for (const src of [logo, icon, mask]) {
+    assert.match(src, /M32 7l20 7v15c0 14-8\.5 23-20 28C20\.5 52 12 43 12 29V14z/);
+    assert.match(src, /M22 32l7 7 14-15/);
+    assert.match(src, /#06b6d4/); assert.match(src, /#7c3aed/); assert.match(src, /#111827/);
+  }
+  assert.match(icon, /rx="16"/);
+  for (const f of ['../src/components/Navbar.tsx','../src/components/Sidebar.tsx','../src/App.tsx']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.match(src, /<Logo /, f); assert.match(src, /brand-host/, f);
+  }
+  assert.ok(!readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8').includes('Globe2'));
+  assert.match(html, /apple-touch-icon/); assert.match(html, /og:image/); assert.match(html, /twitter:image/);
+  assert.match(readme, /public\/icon\.svg/);
+  const css2 = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  assert.match(css2, /\.brand-host \{ color: #8b5cf6; \}/);
+  assert.ok(!css2.includes('.sidebar-tile'));
+});
+console.log(`\nAll ${pass} tests passed (v2.3.6 shield logo included)`);

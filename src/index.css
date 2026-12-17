@@ -401,13 +401,8 @@ html.dark .score-ring span { background: #0f172a; }
   }
 }
 @media (min-width: 1280px) { .sidebar { width: 232px; padding: 20px 14px; } }
+.brand-host { color: #8b5cf6; }
 .sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 2px 4px 16px; }
-.sidebar-tile {
-  width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0;
-  display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--aurora-cyan), var(--aurora-violet), var(--aurora-pink));
-  box-shadow: 0 8px 20px -6px rgba(139,92,246,.55);
-}
 .sidebar-brand-name { display: none; font-weight: 850; font-size: 18px; letter-spacing: -.4px; color: #0f172a; }
 html.dark .sidebar-brand-name { color: #f1f5f9; }
 @media (min-width: 1280px) { .sidebar-brand-name { display: inline; } }
