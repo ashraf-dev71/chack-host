@@ -68,7 +68,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
 
   return (
     <div
-      className="no-print fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center p-3 box-border bg-slate-900/40 backdrop-blur-xs"
       onClick={onClose}
       role="presentation"
     >
@@ -78,25 +78,25 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
         aria-modal="true"
         aria-label={L('Raw IP and network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-3xl rounded-xl bg-white border border-slate-200 shadow-2xl flex flex-col max-h-[85vh] overflow-hidden"
+        className="relative box-border min-w-0 w-full max-w-[min(48rem,calc(100vw-24px))] rounded-xl bg-white border border-slate-200 shadow-2xl flex flex-col max-h-[calc(100dvh-24px)] overflow-hidden"
       >
         {/* Modal Header */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-white">
-          <div className="flex items-center gap-2.5">
+        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-white min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-48">
             <div className="p-2 rounded-lg bg-blue-50 text-blue-600">
               <FileJson className="h-5 w-5" />
             </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-800">{L('Raw IP & Network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}</h3>
-              <p className="text-xs text-slate-500">{L('Complete API response for', 'সম্পূর্ণ API সাড়া:')} {details.ip}</p>
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-slate-800 break-words">{L('Raw IP & Network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}</h3>
+              <p className="text-xs text-slate-500 break-all">{L('Complete API response for', 'সম্পূর্ণ API সাড়া:')} {details.ip}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <button
               id="copy-raw-json-btn"
               onClick={handleCopy}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 min-h-10 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-colors cursor-pointer"
               title={L('Copy JSON to clipboard', 'JSON ক্লিপবোর্ডে কপি করুন')}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
@@ -106,7 +106,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
             <button
               id="download-json-btn"
               onClick={handleDownload}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-colors cursor-pointer"
+              className="flex items-center justify-center gap-1.5 px-3 min-h-10 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-colors cursor-pointer"
               title={L('Download as JSON file', 'JSON ফাইল হিসেবে ডাউনলোড')}
             >
               <Download className="h-3.5 w-3.5 text-blue-600" />
@@ -118,7 +118,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
               id="close-raw-json-btn"
               onClick={onClose}
               aria-label={L('Close', 'বন্ধ করুন')}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer ml-1"
+              className="grid place-items-center h-10 w-10 shrink-0 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -126,12 +126,12 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
         </div>
 
         {/* Modal Content */}
-        <div className="p-4 sm:p-5 overflow-auto flex-1 font-mono text-xs text-slate-800 bg-slate-50 selection:bg-blue-100 border-y border-slate-200">
-          <pre className="whitespace-pre-wrap">{jsonString}</pre>
+        <div className="p-4 sm:p-5 overflow-auto flex-1 min-w-0 min-h-0 font-mono text-xs text-slate-800 bg-slate-50 selection:bg-blue-100 border-y border-slate-200">
+          <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full">{jsonString}</pre>
         </div>
 
         {/* Modal Footer */}
-        <div className="p-3 bg-white text-right text-xs text-slate-500">
+        <div className="p-3 bg-white text-right text-xs text-slate-500 break-all min-w-0">
           {L('Source', 'উৎস')}: {details.source} • {L('Parsed at', 'পার্স করা হয়েছে')} {details.fetchedAt}
         </div>
       </div>

@@ -479,8 +479,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.3.4');
-  assert.match(sw, /checkhost-v2\.3\.4-shell/);
+  assert.equal(pkg.version, '2.3.5');
+  assert.match(sw, /checkhost-v2\.3\.5-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -609,4 +609,16 @@ check('v2.3.4 mobile clipping: layer menu/popup/topbar/bottom-nav fit phone widt
   assert.match(navbar, /max-\[380px\]:hidden/);
   assert.match(navbar, /h-10 w-10 grid place-items-center/);
 });
-console.log(`\nAll ${pass} tests passed (v2.3.4 mobile clipping included)`);
+check('v2.3.5 raw JSON modal clamped to phone viewport, header wraps', () => {
+  const modal = readFileSync(new URL('../src/components/RawJsonModal.tsx', import.meta.url), 'utf8');
+  assert.match(modal, /fixed inset-0 z-50 flex items-center justify-center p-3 box-border/);
+  assert.match(modal, /min-w-0 w-full max-w-\[min\(48rem,calc\(100vw-24px\)\)\]/);
+  assert.match(modal, /max-h-\[calc\(100dvh-24px\)\]/);
+  assert.match(modal, /flex flex-wrap items-center justify-between gap-3/);
+  assert.match(modal, /min-h-10/);
+  assert.match(modal, /h-10 w-10 shrink-0/);
+  assert.match(modal, /whitespace-pre-wrap break-words/);
+  assert.ok(!modal.includes('max-w-3xl'));
+  assert.ok(!modal.includes('max-h-[85vh]'));
+});
+console.log(`\nAll ${pass} tests passed (v2.3.5 modal clipping included)`);
