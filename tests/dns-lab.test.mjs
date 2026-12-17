@@ -1,4 +1,4 @@
-// DNS Lab logic tests (v2.4.0). Run: node tests/dns-lab.test.mjs
+// DNS Lab logic tests (v2.4.1). Run: node tests/dns-lab.test.mjs
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import {
@@ -8,6 +8,7 @@ import {
   countSpfLookups, parseTagRecord, wwwConsistency, reverseDnsName,
   fcrdnsVerdict, median, rankSpeed, makeSnapshot, parseSnapshots,
   diffSnapshots, validateCustomResolver, customResolverUrl,
+  DNS_LAB_LAST_DOMAIN_KEY, parseStoredDnsLabDomain, resolveDnsLabInitial,
 } from '../src/services/dnsLabLogic.ts';
 
 let pass = 0;
@@ -252,14 +253,14 @@ check('custom resolver validation + URL building', () => {
   );
 });
 
-check('v2.4.0 wiring: separate page route, nav, English-only lab, version sync', () => {
+check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.equal(pkg.version, '2.4.0');
-  assert.match(sw, /checkhost-v2\.4\.0-shell/);
+  assert.equal(pkg.version, '2.4.1');
+  assert.match(sw, /checkhost-v2\.4\.1-shell/);
   assert.match(app, /#\/dns-lab/);
   assert.match(app, /<DnsLabPage/);
   assert.match(app, /Open DNS Lab/);
@@ -352,8 +353,85 @@ check('audit fixes present: snapshot dedupe, SRV/TLSA hint, IP deep link', () =>
   assert.match(page, /deduped/);
   assert.match(page, /_sip\._tcp/);
   assert.match(page, /_443\._tcp/);
-  assert.match(page, /initial\.isIP/);
+  assert.match(page, /check\.isIP/);
   assert.match(app, /ip-search-input/);
 });
 
-console.log(`\nAll ${pass} DNS Lab tests passed (v2.4.0)`);
+check('last-domain restore: explicit wins, stored restores, corrupt-safe (v2.4.1)', () => {
+  assert.equal(DNS_LAB_LAST_DOMAIN_KEY, 'checkhost_dns_lab_last_domain_v1');
+  assert.equal(parseStoredDnsLabDomain('google.com'), 'google.com');
+  assert.equal(parseStoredDnsLabDomain('  Google.COM. '), 'google.com');
+  assert.equal(parseStoredDnsLabDomain('"example.com"'), 'example.com');
+  assert.equal(parseStoredDnsLabDomain('{"domain":"example.com"}'), 'example.com');
+  assert.equal(parseStoredDnsLabDomain('{"domain":'), '');
+  assert.equal(parseStoredDnsLabDomain('not a domain!!'), '');
+  assert.equal(parseStoredDnsLabDomain('8.8.8.8'), ''); // stored is domain-only
+  assert.equal(parseStoredDnsLabDomain(null), '');
+  assert.equal(parseStoredDnsLabDomain(''), '');
+  // Explicit ?domain= beats stored + fallback.
+  assert.deepEqual(
+    resolveDnsLabInitial({ explicit: 'example.com', stored: 'google.com', fallback: 'x.com' }),
+    { value: 'example.com', source: 'explicit', autoRun: true });
+  // Invalid explicit never silently swaps in the stored domain.
+  const bad = resolveDnsLabInitial({ explicit: 'bad domain!!', stored: 'google.com' });
+  assert.equal(bad.source, 'explicit');
+  assert.equal(bad.autoRun, false);
+  assert.notEqual(bad.value, 'google.com');
+  // No param: last tested domain restores (prefill + auto-run).
+  assert.deepEqual(
+    resolveDnsLabInitial({ explicit: '', stored: 'google.com', fallback: 'x.com' }),
+    { value: 'google.com', source: 'stored', autoRun: true });
+  // Corrupt stored falls through to dashboard fallback, then to empty.
+  assert.deepEqual(
+    resolveDnsLabInitial({ explicit: '', stored: '{corrupt', fallback: 'x.com' }),
+    { value: 'x.com', source: 'fallback', autoRun: true });
+  assert.deepEqual(
+    resolveDnsLabInitial({ explicit: '', stored: null, fallback: '' }),
+    { value: '', source: 'none', autoRun: false });
+  // Explicit IP still opens reverse DNS.
+  assert.deepEqual(
+    resolveDnsLabInitial({ explicit: '8.8.8.8', stored: 'google.com' }),
+    { value: '8.8.8.8', source: 'explicit', autoRun: true });
+  // Wiring: page reads/writes session storage, App splits explicit/fallback.
+  const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(page, /sessionStorage\.getItem\(DNS_LAB_LAST_DOMAIN_KEY\)/);
+  assert.match(page, /sessionStorage\.setItem\(DNS_LAB_LAST_DOMAIN_KEY, clean\)/);
+  assert.match(page, /resolveDnsLabInitial/);
+  assert.match(app, /initialDomain=\{route\.domain\}/);
+  assert.match(app, /fallbackDomain=/);
+  // Propagation wording wiring: headline helper, no raw "% agree" in page.
+  assert.match(page, /propagationHeadline\(result\.propagation\)/);
+  assert.match(page, /propagationHeadline\(propagation\)/);
+  assert.ok(!page.includes('% agree'), 'lab must not hardcode % agree');
+  assert.match(page, /hasMajority \? `\$\{result\.propagation\.percent\}%`/);
+});
+
+await acheck('speed race resolver set is exactly 4, no AdGuard (v2.4.1 truth check)', async () => {
+  const { LAB_RESOLVERS } = await import('../src/services/dnsLabService.ts');
+  assert.deepEqual(LAB_RESOLVERS.map((r) => r.name),
+    ['Google', 'Cloudflare', 'AliDNS', 'DNS.SB']);
+  const svc = readFileSync(new URL('../src/services/dnsLabService.ts', import.meta.url), 'utf8');
+  assert.ok(!/adguard/i.test(svc), 'no AdGuard resolver in shipped lab service');
+});
+
+check('tab pills never shrink/overlap on phone width (v2.4.1 problem 3)', () => {
+  const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+  const dnsCard = readFileSync(new URL('../src/components/DomainDNSCard.tsx', import.meta.url), 'utf8');
+  // Lab tab buttons: flex-none + shrink-0 + nowrap + >=40px height.
+  assert.match(page, /flex-none shrink-0 min-h-10 px-4 rounded-full text-sm font-bold whitespace-nowrap/);
+  // Strip scrolls horizontally at full width, active pill auto-scrolls in.
+  assert.match(page, /dns-tabs flex gap-1\.5 overflow-x-auto w-full min-w-0 flex-1/);
+  assert.match(page, /tabStripRef/);
+  assert.match(page, /strip\.scrollTo/);
+  // Record-type filter chips + intro chips get the same protection.
+  assert.match(page, /flex-none shrink-0 whitespace-nowrap min-h-10 px-3 rounded-lg/);
+  assert.match(page, /flex-none shrink-0 whitespace-nowrap text-xs font-mono/);
+  // CSS belt protects every .dns-tabs strip, dashboard included.
+  assert.match(css, /\.dns-tabs > button \{ flex: 0 0 auto; \}/);
+  // Dashboard DNS record tabs already had shrink-0 + nowrap (audited safe).
+  assert.match(dnsCard, /shrink-0[^"]*whitespace-nowrap/);
+});
+
+console.log(`\nAll ${pass} DNS Lab tests passed (v2.4.1)`);

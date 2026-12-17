@@ -4,9 +4,10 @@ import {
   Printer, Radio, RefreshCw, ShieldCheck, Trash2, X, Zap, Camera,
   AlertTriangle, Braces, Terminal,
 } from 'lucide-react';
-import { sanitizeInput } from '../services/proLogic';
+import { sanitizeInput, propagationHeadline } from '../services/proLogic';
 import {
-  DNS_RECORD_TYPES, SNAPSHOT_KEY, digCommand, formatTtl, ttlRemaining,
+  DNS_RECORD_TYPES, SNAPSHOT_KEY, DNS_LAB_LAST_DOMAIN_KEY, resolveDnsLabInitial,
+  digCommand, formatTtl, ttlRemaining,
   parseSnapshots, makeSnapshot, diffSnapshots, validateCustomResolver,
   rcodeName, type DohResult, type DnsSnapshot,
 } from '../services/dnsLabLogic';
@@ -65,12 +66,23 @@ function statusBadge(status: string) {
   return <Badge tone="slate">{status}</Badge>;
 }
 
-export function DnsLabPage({ initialDomain, onBack }: {
+export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   key?: string;
+  /** Explicit ?domain= from the URL — always wins when present. */
   initialDomain: string;
+  /** Dashboard's current domain, used only when nothing was tested yet. */
+  fallbackDomain?: string;
   onBack: () => void;
 }) {
-  const [input, setInput] = useState(initialDomain || '');
+  // Returning to #/dns-lab without ?domain= restores the last domain tested
+  // this session (prefilled + auto-run, so results are fresh, never stale
+  // results attached to a different domain).
+  const [initial] = useState(() => {
+    let stored: string | null = null;
+    try { stored = sessionStorage.getItem(DNS_LAB_LAST_DOMAIN_KEY); } catch { /* ignore */ }
+    return resolveDnsLabInitial({ explicit: initialDomain, stored, fallback: fallbackDomain });
+  });
+  const [input, setInput] = useState(initial.value);
   const [result, setResult] = useState<DnsLabResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState('');
@@ -104,6 +116,8 @@ export function DnsLabPage({ initialDomain, onBack }: {
   const reverseSeqRef = useRef(0);
   const customSeqRef = useRef(0);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const tabStripRef = useRef<HTMLDivElement>(null);
+  const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
   useEffect(() => () => { abortRef.current?.abort(); }, []);
   // Ctrl/Cmd+K focuses the lab domain box, same as dashboard search.
@@ -117,6 +131,18 @@ export function DnsLabPage({ initialDomain, onBack }: {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  // Keep the active pill fully inside the horizontally scrolling strip.
+  useEffect(() => {
+    const strip = tabStripRef.current;
+    const btn = tabRefs.current[tab];
+    if (!strip || !btn) return;
+    const left = btn.offsetLeft - strip.offsetLeft;
+    const right = left + btn.offsetWidth;
+    if (left < strip.scrollLeft) strip.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
+    else if (right > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollTo({ left: right - strip.clientWidth + 8, behavior: 'smooth' });
+    }
+  }, [tab, result]);
   useEffect(() => {
     if (!result) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
@@ -177,6 +203,7 @@ export function DnsLabPage({ initialDomain, onBack }: {
       setError(`"${raw.trim()}" is not a valid domain. Try something like google.com`);
       return;
     }
+    try { sessionStorage.setItem(DNS_LAB_LAST_DOMAIN_KEY, clean); } catch { /* ignore */ }
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -213,12 +240,18 @@ export function DnsLabPage({ initialDomain, onBack }: {
   useEffect(() => {
     if (autoRanRef.current) return;
     autoRanRef.current = true;
-    const initial = sanitizeInput(initialDomain);
-    if (initial.isDomain) void run(initialDomain);
-    else if (initial.isIP) {
+    if (!initial.autoRun) {
+      if (initial.value) {
+        setError(`"${initial.value}" is not a valid domain. Try something like google.com`);
+      }
+      return;
+    }
+    const check = sanitizeInput(initial.value);
+    if (check.isDomain) void run(initial.value);
+    else if (check.isIP) {
       setTab('reverse');
-      setManualIp(initial.clean);
-      void runReverseOnly(initial.clean);
+      setManualIp(check.clean);
+      void runReverseOnly(check.clean);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -378,7 +411,7 @@ export function DnsLabPage({ initialDomain, onBack }: {
           <h2 className={h2}><Network className="h-5 w-5 text-blue-600" /> What the lab tests</h2>
           <div className="mt-3 flex flex-wrap gap-1.5">
             {DNS_RECORD_TYPES.map((t) => (
-              <span key={t} className="text-xs font-mono px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">{t}</span>
+              <span key={t} className="flex-none shrink-0 whitespace-nowrap text-xs font-mono px-2 py-1 rounded-lg bg-slate-50 border border-slate-200 text-slate-700">{t}</span>
             ))}
           </div>
           <ul className="mt-4 text-sm text-slate-600 space-y-1.5 list-disc pl-5">
@@ -426,10 +459,13 @@ export function DnsLabPage({ initialDomain, onBack }: {
             </section>
             <section className={card}>
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">Propagation (A)</p>
-              <p className="text-3xl font-extrabold text-slate-900 mt-1">{result.propagation.percent}%</p>
+              <p className="text-3xl font-extrabold text-slate-900 mt-1">
+                {result.propagation.hasMajority ? `${result.propagation.percent}%`
+                  : result.propagation.hasRecords ? 'No majority' : 'No records'}
+              </p>
               <p className="text-xs text-slate-500 mt-2">
-                {result.propagation.responded}/4 resolvers responded
-                {result.propagation.tied && ' · no majority answer'}
+                {propagationHeadline(result.propagation)}
+                {' '}· {result.propagation.responded}/4 resolvers responded
               </p>
             </section>
             <section className={card}>
@@ -443,13 +479,14 @@ export function DnsLabPage({ initialDomain, onBack }: {
             </section>
           </div>
 
-          <div className="no-print flex flex-wrap items-center gap-2">
-            <div role="tablist" aria-label="DNS Lab sections"
-              className="dns-tabs flex gap-1.5 overflow-x-auto max-w-full pb-1">
+          <div className="no-print flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div role="tablist" aria-label="DNS Lab sections" ref={tabStripRef}
+              className="dns-tabs flex gap-1.5 overflow-x-auto w-full min-w-0 flex-1 pb-1">
               {TABS.map(({ id, label }) => (
                 <button key={id} role="tab" aria-selected={tab === id} type="button"
+                  ref={(el) => { tabRefs.current[id] = el; }}
                   onClick={() => setTab(id)}
-                  className={`min-h-10 px-4 rounded-full text-sm font-bold whitespace-nowrap cursor-pointer border ${
+                  className={`flex-none shrink-0 min-h-10 px-4 rounded-full text-sm font-bold whitespace-nowrap cursor-pointer border ${
                     tab === id
                       ? 'btn-gradient text-white border-transparent'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -478,7 +515,7 @@ export function DnsLabPage({ initialDomain, onBack }: {
                   return (
                     <button key={t} type="button" onClick={() => setTypeFilter(t)}
                       aria-pressed={typeFilter === t}
-                      className={`min-h-10 px-3 rounded-lg text-xs font-mono font-bold cursor-pointer border ${
+                      className={`flex-none shrink-0 whitespace-nowrap min-h-10 px-3 rounded-lg text-xs font-mono font-bold cursor-pointer border ${
                         typeFilter === t
                           ? 'btn-gradient text-white border-transparent'
                           : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -775,9 +812,8 @@ export function DnsLabPage({ initialDomain, onBack }: {
                     className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-50">
                     {propLoading ? 'Checking…' : 'Re-check'}
                   </button>
-                  <Badge tone={propagation.percent === 100 ? 'green' : 'amber'}>
-                    {propagation.percent}% agree · {propagation.responded}/4 responded
-                    {propagation.tied ? ' · no majority' : ''}
+                  <Badge tone={propagation.hasMajority && propagation.percent === 100 ? 'green' : 'amber'}>
+                    {propagationHeadline(propagation)} · {propagation.responded}/4 responded
                   </Badge>
                 </div>
                 <div className="mt-4 space-y-2">
@@ -791,8 +827,10 @@ export function DnsLabPage({ initialDomain, onBack }: {
                       {r.ttl !== null && <span className="text-[11px] text-slate-500">TTL {formatTtl(r.ttl)}</span>}
                       {r.ms !== null && <span className="text-[11px] text-slate-500">{r.ms} ms</span>}
                       {r.answers !== null && (
-                        <Badge tone={r.match ? 'green' : 'amber'}>
-                          {propagation.tied ? 'no majority' : r.match ? 'match' : 'differs'}
+                        <Badge tone={propagation.hasMajority && r.match ? 'green' : 'amber'}>
+                          {!propagation.hasRecords ? 'no records'
+                            : !propagation.hasMajority ? 'no majority'
+                            : r.match ? 'match' : 'differs'}
                         </Badge>
                       )}
                     </div>

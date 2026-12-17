@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import type { IPDetails } from '../types';
 import { pick, t, type Lang } from '../i18n';
-import { csvCell, emailScore, scoreRingPercent, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, type PropagationResult } from '../services/proLogic';
+import { csvCell, emailScore, scoreRingPercent, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, propagationHeadline, type PropagationResult } from '../services/proLogic';
 import { fetchPropagation, fetchRdap, fetchSslInfo, fetchSubdomains, fetchVisitorIps } from '../services/proService';
 import { fetchIPDetails, resolveDomainToIP, resolveReverseDNS, sanitizeInput } from '../services/ipService';
 
@@ -50,8 +50,8 @@ export function PropagationCard({ domain, lang, onSummary }: {
       setResults(r);
       const s = propagationSummary(r);
       onSummary?.(lang === 'bn'
-        ? `${runDomain}-এর ${runType} রেকর্ড: ${s.percent}% রিজলভার একমত (${s.responded}টি সাড়া দিয়েছে)${s.tied ? ' — কোনো সংখ্যাগরিষ্ঠ উত্তর নেই' : ''}`
-        : `${runType} record for ${runDomain}: ${s.percent}% of resolvers agree (${s.responded} responded)${s.tied ? ' — no majority answer' : ''}`);
+        ? `${runDomain}-এর ${runType} রেকর্ড: ${propagationHeadline(s, 'bn')}`
+        : `${runType} record for ${runDomain}: ${propagationHeadline(s)}`);
       if (s.responded === 0) setError(pick(lang, 'No resolver responded. Check your connection and retry.', 'কোনো রিজলভার সাড়া দেয়নি। কানেকশন দেখে আবার চেষ্টা করুন।'));
     } catch {
       if (seq === runSeq.current) setError(pick(lang, 'Propagation check failed.', 'প্রোপাগেশন চেক ব্যর্থ হয়েছে।'));
@@ -83,8 +83,8 @@ export function PropagationCard({ domain, lang, onSummary }: {
           {loading ? t(lang, 'checking') : t(lang, 'run')}
         </button>
         {summary && summary.responded > 0 && (
-          <span className={`self-center px-3 py-1.5 rounded-full text-xs font-bold ${summary.percent === 100 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-            {summary.percent}% {pick(lang, 'propagated', 'প্রোপাগেট হয়েছে')}
+          <span className={`self-center px-3 py-1.5 rounded-full text-xs font-bold ${summary.hasMajority && summary.percent === 100 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+            {propagationHeadline(summary, lang)}
           </span>
         )}
       </div>
@@ -98,8 +98,8 @@ export function PropagationCard({ domain, lang, onSummary }: {
                 {r.answers === null ? `${pick(lang, 'Error', 'ত্রুটি')}: ${r.error || pick(lang, 'failed', 'ব্যর্থ')}` : r.answers.length ? r.answers.join(', ') : pick(lang, '(no records)', '(কোনো রেকর্ড নেই)')}
               </span>
               {r.answers !== null && (
-                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${summary!.matches[i] ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                  {summary!.tied ? pick(lang, 'No majority', 'সংখ্যাগরিষ্ঠ নেই') : summary!.matches[i] ? pick(lang, 'Match', 'মিলেছে') : pick(lang, 'Differs', 'আলাদা')}
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${summary!.hasMajority && summary!.matches[i] ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                  {!summary!.hasRecords ? pick(lang, 'No records', 'রেকর্ড নেই') : !summary!.hasMajority ? pick(lang, 'No majority', 'সংখ্যাগরিষ্ঠ নেই') : summary!.matches[i] ? pick(lang, 'Match', 'মিলেছে') : pick(lang, 'Differs', 'আলাদা')}
                 </span>
               )}
             </div>

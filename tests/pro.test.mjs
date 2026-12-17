@@ -125,7 +125,7 @@ check('share query parse/build round-trip', () => {
 console.log(`\n${pass} tests passed`);
 
 import {
-  propagationSummary, extractSubdomains, emailScore, parseBulkInput,
+  propagationSummary, propagationHeadline, extractSubdomains, emailScore, parseBulkInput,
 } from '../src/services/proLogic.ts';
 import { STRINGS } from '../src/i18n.ts';
 
@@ -141,6 +141,55 @@ check('propagation majority math', () => {
   assert.deepEqual(s.matches, [true, true, false, false]);
   assert.deepEqual(s.majority, ['1.2.3.4']);
   assert.equal(propagationSummary([{ resolver: 'X', answers: null }]).percent, 0);
+});
+
+check('propagation headline: no "% agree" without a real majority (v2.4.1)', () => {
+  // Four different anycast answers: largest group 1/4 = 25% share, NOT agreement.
+  const anycast = propagationSummary([
+    { resolver: 'Google', answers: ['142.251.1.1'] },
+    { resolver: 'Cloudflare', answers: ['142.251.2.2'] },
+    { resolver: 'AliDNS', answers: ['142.251.3.3'] },
+    { resolver: 'DNS.SB', answers: ['142.251.4.4'] },
+  ]);
+  assert.equal(anycast.percent, 25);
+  assert.equal(anycast.hasMajority, false);
+  assert.equal(anycast.largestCount, 1);
+  assert.equal(anycast.distinctCount, 4);
+  assert.deepEqual(anycast.matches, [false, false, false, false]);
+  const h = propagationHeadline(anycast);
+  assert.match(h, /^No majority — answers differ \(largest group 1\/4, 25% share/);
+  assert.ok(!/agree/.test(h), h);
+  assert.match(propagationHeadline(anycast, 'bn'), /সংখ্যাগরিষ্ঠ উত্তর নেই/);
+  assert.ok(!/একমত/.test(propagationHeadline(anycast, 'bn')));
+  // Plurality 2-1-1 is not a majority either.
+  const plurality = propagationSummary([
+    { resolver: 'A', answers: ['1.1.1.1'] }, { resolver: 'B', answers: ['1.1.1.1'] },
+    { resolver: 'C', answers: ['8.8.8.8'] }, { resolver: 'D', answers: ['9.9.9.9'] },
+  ]);
+  assert.equal(plurality.hasMajority, false);
+  assert.deepEqual(plurality.matches, [false, false, false, false]);
+  assert.deepEqual(plurality.majority, []);
+  assert.match(propagationHeadline(plurality), /^No majority/);
+  // Real majority 3-1 may say "% agree"; unanimous says all agree.
+  const maj = propagationSummary([
+    { resolver: 'A', answers: ['1.1.1.1'] }, { resolver: 'B', answers: ['1.1.1.1'] },
+    { resolver: 'C', answers: ['1.1.1.1'] }, { resolver: 'D', answers: ['8.8.8.8'] },
+  ]);
+  assert.equal(maj.hasMajority, true);
+  assert.equal(propagationHeadline(maj), '75% of resolvers agree (3/4)');
+  const all = propagationSummary([
+    { resolver: 'A', answers: ['1.1.1.1'] }, { resolver: 'B', answers: ['1.1.1.1'] },
+  ]);
+  assert.equal(propagationHeadline(all), 'All resolvers agree (2/2)');
+  // All-empty / nobody answered: no percent, no agreement claim.
+  const empty = propagationSummary([
+    { resolver: 'A', answers: [] }, { resolver: 'B', answers: [] },
+  ]);
+  assert.equal(empty.hasRecords, false);
+  assert.match(propagationHeadline(empty), /^No records found/);
+  assert.equal(propagationHeadline(propagationSummary([
+    { resolver: 'A', answers: null },
+  ])), 'No resolvers responded');
 });
 
 check('extractSubdomains dedupe/sort/wildcard/root excluded', () => {
@@ -479,8 +528,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.4.0');
-  assert.match(sw, /checkhost-v2\.4\.0-shell/);
+  assert.equal(pkg.version, '2.4.1');
+  assert.match(sw, /checkhost-v2\.4\.1-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -660,4 +709,4 @@ check('v2.3.7 SEO meta, robots, sitemap, llms, JSON-LD, static fallback', () => 
   assert.match(sitemap, /<loc>https:\/\/ip-checker\.ashraf-dev71\.tech\/<\/loc>/);
   assert.match(llms, /# CheckHost/);
 });
-console.log(`\nAll ${pass} tests passed (v2.4.0 DNS Lab included)`);
+console.log(`\nAll ${pass} tests passed (v2.4.1 DNS Lab included)`);

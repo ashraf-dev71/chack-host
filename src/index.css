@@ -505,6 +505,10 @@ html.dark .border-white\/60, html.dark .border-white\/70 { border-color: rgba(14
 /* No giant stretched blank card beside a tall neighbour */
 .bento-grid { align-items: start; }
 /* DNS tabs: visible scroll affordance instead of silently clipped tab */
+/* Tab pills must never shrink below their label: coarse-pointer
+   button{min-width:40px} otherwise lets flex shrink pills to 40px and
+   nowrap labels overlap neighbours on phones (phone screenshot). */
+.dns-tabs > button { flex: 0 0 auto; }
 .dns-tabs { scrollbar-width: thin; scrollbar-color: rgba(139,92,246,.55) transparent; }
 .dns-tabs::-webkit-scrollbar { height: 6px; }
 .dns-tabs::-webkit-scrollbar-thumb { background: rgba(139,92,246,.55); border-radius: 999px; }

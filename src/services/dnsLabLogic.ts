@@ -1,7 +1,7 @@
 /* DNS Lab pure logic — no fetching here, everything unit-testable.
    Honesty rules: unknown never counts as pass; a takeover "risk" is never
    a definite verdict; DNSSEC "validated" needs AD flag + DS/DNSKEY. */
-import { normalizeIpAddress, normalizeAnswerSet } from './proLogic.ts';
+import { normalizeIpAddress, normalizeAnswerSet, sanitizeInput } from './proLogic.ts';
 
 export const DNS_RECORD_TYPES = [
   'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'SRV', 'CAA', 'PTR',
@@ -459,6 +459,55 @@ export function rankSpeed(entries: SpeedEntry[]): SpeedEntry[] {
     if (b.medianMs === null) return -1;
     return a.medianMs - b.medianMs;
   });
+}
+
+/* ---------------- Last-domain restore (same session) ---------------- */
+export const DNS_LAB_LAST_DOMAIN_KEY = 'checkhost_dns_lab_last_domain_v1';
+
+/** Corrupt-safe parse of the stored last-tested domain. Accepts the plain
+ *  string we write, plus a JSON string/object if storage was tampered with;
+ *  anything that is not a valid domain returns ''. */
+export function parseStoredDnsLabDomain(raw: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let value = raw.trim().slice(0, 300);
+  if (value.startsWith('{') || value.startsWith('"')) {
+    try {
+      const parsed = JSON.parse(value);
+      value = typeof parsed === 'string' ? parsed
+        : typeof parsed?.domain === 'string' ? parsed.domain : '';
+    } catch { return ''; }
+  }
+  const { clean, isDomain } = sanitizeInput(value);
+  return isDomain ? clean : '';
+}
+
+export interface DnsLabInitial {
+  value: string;
+  source: 'explicit' | 'stored' | 'fallback' | 'none';
+  autoRun: boolean;
+}
+
+/** Which domain the lab opens with. An explicit ?domain= always wins (even
+ *  an invalid one — never silently swap in a different domain's results);
+ *  otherwise the last domain tested this session is restored, then the
+ *  dashboard fallback. */
+export function resolveDnsLabInitial(input: {
+  explicit?: string | null;
+  stored?: string | null;
+  fallback?: string | null;
+}): DnsLabInitial {
+  const explicit = String(input.explicit || '').trim();
+  if (explicit) {
+    const { clean, isDomain, isIP } = sanitizeInput(explicit);
+    return (isDomain || isIP)
+      ? { value: clean, source: 'explicit', autoRun: true }
+      : { value: explicit.slice(0, 253), source: 'explicit', autoRun: false };
+  }
+  const stored = parseStoredDnsLabDomain(input.stored ?? null);
+  if (stored) return { value: stored, source: 'stored', autoRun: true };
+  const fb = sanitizeInput(String(input.fallback || ''));
+  if (fb.isDomain || fb.isIP) return { value: fb.clean, source: 'fallback', autoRun: true };
+  return { value: '', source: 'none', autoRun: false };
 }
 
 /* ---------------- Snapshots ---------------- */

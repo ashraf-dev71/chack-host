@@ -363,7 +363,8 @@ export default function App() {
       {route.page === 'dns-lab' ? (
         <DnsLabPage
           key={route.domain || 'dns-lab'}
-          initialDomain={route.domain || currentDetails?.queriedDomain || activeQuery || ''}
+          initialDomain={route.domain}
+          fallbackDomain={currentDetails?.queriedDomain || activeQuery || ''}
           onBack={() => openSection('dashboard')}
         />
       ) : (

@@ -423,13 +423,23 @@ export function normalizeAnswerSet(answers: string[]): string {
   ].sort().join('|');
 }
 
-export function propagationSummary(results: PropagationResult[]): {
+export interface PropagationSummary {
+  /** Largest answer-group share of responders (0-100). Only call this
+   *  "agreement" when hasMajority is true — a 25% largest group among four
+   *  different anycast answers is not "25% agree". */
   percent: number;
   majority: string[];
   matches: boolean[];
   responded: number;
   tied: boolean;
-} {
+  largestCount: number;
+  distinctCount: number;
+  hasRecords: boolean;
+  /** True only when one answer group holds >50% of responders. */
+  hasMajority: boolean;
+}
+
+export function propagationSummary(results: PropagationResult[]): PropagationSummary {
   const counts = new Map<string, number>();
   for (const r of results) {
     if (r.answers === null) continue;
@@ -451,15 +461,51 @@ export function propagationSummary(results: PropagationResult[]): {
   const responded = results.filter((r) => r.answers !== null).length;
   // All-empty answers mean "record not found anywhere", not 100% propagated.
   const hasRecords = majorityKey !== '';
+  // A plurality (e.g. 2 of 4, or four different anycast answers at 1 each)
+  // is not a majority and must never be presented as agreement.
+  const hasMajority = hasRecords && majorityCount * 2 > responded;
   return {
     percent: responded === 0 || !hasRecords ? 0 : Math.round((majorityCount / responded) * 100),
-    majority: hasRecords && !tied ? majorityKey.split('|') : [],
+    majority: hasMajority ? majorityKey.split('|') : [],
     matches: results.map(
-      (r) => hasRecords && !tied && r.answers !== null && normalizeAnswerSet(r.answers) === majorityKey,
+      (r) => hasMajority && r.answers !== null && normalizeAnswerSet(r.answers) === majorityKey,
     ),
     responded,
     tied: tied && hasRecords,
+    largestCount: hasRecords ? majorityCount : 0,
+    distinctCount: hasRecords ? counts.size : 0,
+    hasRecords,
+    hasMajority,
   };
+}
+
+/** Honest one-line propagation verdict. Never says "% agree" without a
+ *  real majority; the largest-group share is labelled as exactly that. */
+export function propagationHeadline(
+  s: PropagationSummary,
+  lang: 'en' | 'bn' = 'en',
+): string {
+  if (s.responded === 0) {
+    return lang === 'bn' ? 'কোনো রিজলভার সাড়া দেয়নি' : 'No resolvers responded';
+  }
+  if (!s.hasRecords) {
+    return lang === 'bn'
+      ? `কোনো রিজলভারেই রেকর্ড পাওয়া যায়নি (${s.responded}টি সাড়া দিয়েছে)`
+      : `No records found by any resolver (${s.responded} responded)`;
+  }
+  if (s.hasMajority) {
+    if (s.percent === 100) {
+      return lang === 'bn'
+        ? `সব রিজলভার একমত (${s.responded}/${s.responded})`
+        : `All resolvers agree (${s.responded}/${s.responded})`;
+    }
+    return lang === 'bn'
+      ? `${s.percent}% রিজলভার একমত (${s.largestCount}/${s.responded})`
+      : `${s.percent}% of resolvers agree (${s.largestCount}/${s.responded})`;
+  }
+  return lang === 'bn'
+    ? `সংখ্যাগরিষ্ঠ উত্তর নেই — উত্তরগুলো আলাদা (সবচেয়ে বড় দল ${s.largestCount}/${s.responded}, ${s.percent}% অংশ; anycast/CDN-এ এটা স্বাভাবিক হতে পারে)`
+    : `No majority — answers differ (largest group ${s.largestCount}/${s.responded}, ${s.percent}% share; often normal for anycast/CDN)`;
 }
 
 /* ---------- Subdomains from CT logs ---------- */

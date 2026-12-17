@@ -178,7 +178,10 @@ export interface PropagationDetail {
 }
 export async function fetchPropagationDetailed(
   domain: string, type: string, signal?: AbortSignal,
-): Promise<{ rows: PropagationDetail[]; percent: number; responded: number; tied: boolean }> {
+): Promise<{
+  rows: PropagationDetail[]; percent: number; responded: number; tied: boolean;
+  largestCount: number; distinctCount: number; hasRecords: boolean; hasMajority: boolean;
+}> {
   const results = await Promise.all(LAB_RESOLVERS.map(async (resolver) => {
     try {
       const r = await dohFrom(resolver, domain, type, signal);
@@ -203,6 +206,8 @@ export async function fetchPropagationDetailed(
   return {
     rows: results.map((r, i) => ({ ...r, match: summary.matches[i] })),
     percent: summary.percent, responded: summary.responded, tied: summary.tied,
+    largestCount: summary.largestCount, distinctCount: summary.distinctCount,
+    hasRecords: summary.hasRecords, hasMajority: summary.hasMajority,
   };
 }
 
