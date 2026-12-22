@@ -12,9 +12,9 @@ import { fetchIPDetails, resolveDomainToIP, resolveReverseDNS, sanitizeInput } f
 const card = 'rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6';
 const h2 = 'text-base font-bold text-slate-900 flex items-center gap-2';
 const btn =
-  'px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0';
+  'inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0';
 const ghostBtn =
-  'px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 transition-colors cursor-pointer inline-flex items-center gap-1.5';
+  'px-3 min-h-10 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 transition-colors cursor-pointer inline-flex items-center gap-1.5';
 
 function ErrorNote({ message }: { message: string }) {
   return (
@@ -22,6 +22,27 @@ function ErrorNote({ message }: { message: string }) {
       <AlertTriangle className="h-4 w-4 shrink-0" /> {message}
     </p>
   );
+}
+
+/** Animated score count-up (polish); instant under prefers-reduced-motion. */
+function CountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  useEffect(() => {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setShown(value);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / 650);
+      setShown(Math.round(value * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{shown}</>;
 }
 
 /* ---------------- DNS propagation ---------------- */
@@ -63,7 +84,7 @@ export function PropagationCard({ domain, lang, onSummary }: {
   const summary = results ? propagationSummary(results) : null;
 
   return (
-    <section className={card}>
+    <section className={`${card} ${results ? '' : 'no-print'}`}>
       <h2 className={h2}><Radio className="h-5 w-5 text-blue-600" />{t(lang, 'propagation')}</h2>
       <p className="text-xs text-slate-500 mt-1">
         Google, Cloudflare, AliDNS, DNS.SB — {t(lang, 'propagationNote')}
@@ -93,8 +114,8 @@ export function PropagationCard({ domain, lang, onSummary }: {
         <div className="mt-4 space-y-2">
           {results.map((r, i) => (
             <div key={r.resolver} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-start justify-between gap-2">
-              <span className="text-xs font-bold text-slate-800 w-24 shrink-0">{r.resolver}</span>
-              <span className="flex-1 min-w-0 text-xs font-mono text-slate-700 break-all">
+              <span className="text-xs font-bold text-slate-800 w-20 sm:w-24 shrink-0">{r.resolver}</span>
+              <span className="flex-1 min-w-0 text-xs font-mono text-slate-700 break-words [overflow-wrap:anywhere]">
                 {r.answers === null ? `${pick(lang, 'Error', 'ত্রুটি')}: ${r.error || pick(lang, 'failed', 'ব্যর্থ')}` : r.answers.length ? r.answers.join(', ') : pick(lang, '(no records)', '(কোনো রেকর্ড নেই)')}
               </span>
               {r.answers !== null && (
@@ -143,7 +164,7 @@ export function SubdomainCard({ domain, lang, onSelect }: {
   const visible = subs ? (showAll ? subs : subs.slice(0, 30)) : [];
 
   return (
-    <section className={card}>
+    <section className={`${card} ${subs ? '' : 'no-print'}`}>
       <h2 className={h2}><Network className="h-5 w-5 text-purple-600" />{t(lang, 'subdomains')}</h2>
       <p className="text-xs text-slate-500 mt-1">{t(lang, 'ctNote')}</p>
       <div className="mt-3 flex flex-wrap gap-2 items-center">
@@ -182,7 +203,7 @@ export function SubdomainCard({ domain, lang, onSelect }: {
             <button
               key={sub}
               onClick={() => onSelect(sub)}
-              className="text-xs px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-blue-50 hover:text-blue-700 text-slate-700 border border-slate-200 font-mono cursor-pointer break-all text-left"
+              className="inline-flex min-h-10 items-center text-xs px-2.5 rounded-lg bg-slate-50 hover:bg-blue-50 hover:text-blue-700 text-slate-700 border border-slate-200 font-mono cursor-pointer break-all text-left max-w-full"
               title={pick(lang, 'Look up this subdomain', 'এই সাবডোমেইন খুঁজুন')}
             >
               {sub}
@@ -232,17 +253,23 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
   }, [mxHost]);
 
   if (!domain || !dns) return null;
-  const { score, items } = emailScore({
+  const result = emailScore({
     mxCount: dns.mx.length,
+    mxKnown: !(dns.unknownTypes || []).includes('MX'),
+    nullMx: Boolean(dns.nullMx),
+    spfKnown: dns.security ? dns.security.spfKnown !== false && dns.security.spf.status !== 'unknown' : false,
     spfRecord: dns.security?.spf.record,
     dmarcRecord: dns.security?.dmarc.record,
     dmarcKnown: dns.security ? dns.security.dmarc.status !== 'unknown' : false,
     dkimFound: !dns.security || dns.security.dkim.status === 'unknown'
       ? null
       : (dns.security.dkim.foundSelectors.length || 0) > 0,
-    ptrOk,
+    ptrOk: dns.nullMx ? null : ptrOk,
     lang,
   });
+  const { items } = result;
+  const score = typeof result.score === 'number' ? result.score : null;
+  const weights = items.filter((i) => i.max > 0).map((i) => `${i.label.split(' ')[0]} ${i.max}`).join(', ');
 
   return (
     <section className={card}>
@@ -251,10 +278,12 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
         <div
           className="score-ring"
           role="img"
-          aria-label={`${t(lang, 'emailScore')}: ${score}/100`}
-          style={{ background: `conic-gradient(#06b6d4 0 ${scoreRingPercent(score)}%, rgba(148,163,184,.25) ${scoreRingPercent(score)}% 100%)` }}
+          aria-label={`${t(lang, 'emailScore')}: ${score === null ? pick(lang, 'unknown — too few checks could be verified', 'অজানা — যথেষ্ট চেক যাচাই করা যায়নি') : `${score}/100`}`}
+          style={{ background: `conic-gradient(#0e7490 0 ${scoreRingPercent(score ?? 0)}%, rgba(148,163,184,.25) ${scoreRingPercent(score ?? 0)}% 100%)` }}
         >
-          <span className={score >= 80 ? 'text-emerald-600' : score >= 50 ? 'text-amber-600' : 'text-rose-600'}>{score}</span>
+          <span className={score === null ? 'text-slate-600 text-sm' : score >= 80 ? 'text-emerald-700' : score >= 50 ? 'text-amber-700' : 'text-rose-700'}>
+            {score === null ? pick(lang, 'Unknown', 'অজানা') : <CountUp value={score} />}
+          </span>
         </div>
         <div
           className="flex-1 h-3 rounded-full bg-slate-100 overflow-hidden"
@@ -262,11 +291,11 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
           aria-label={t(lang, 'emailScore')}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={score}
+          aria-valuenow={score ?? undefined}
         >
           <div
-            className={`h-full rounded-full ${score >= 80 ? 'bg-emerald-500' : score >= 50 ? 'bg-amber-500' : 'bg-rose-500'}`}
-            style={{ width: `${score}%` }}
+            className={`h-full rounded-full transition-[width] duration-700 ${score === null ? 'bg-slate-300' : score >= 80 ? 'bg-emerald-500' : score >= 50 ? 'bg-amber-500' : 'bg-rose-500'}`}
+            style={{ width: `${score ?? 0}%` }}
           />
         </div>
       </div>
@@ -282,22 +311,23 @@ export function EmailScoreCard({ details, lang }: { details: IPDetails; lang: La
               <span className="font-semibold text-slate-800">{item.label}</span>
               {item.fix && <p className="text-slate-500 mt-0.5">{item.fix}</p>}
             </div>
-            <span className={`font-mono font-bold shrink-0 ${item.points === item.max ? 'text-emerald-600' : item.points > 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-              {item.points}/{item.max}
+            <span className={`font-mono font-bold shrink-0 ${item.max === 0 ? 'text-slate-600' : item.points === item.max ? 'text-emerald-700' : item.points > 0 ? 'text-amber-700' : 'text-rose-700'}`}>
+              {item.max === 0 ? pick(lang, 'n/a', 'প্রযোজ্য নয়') : `${item.points}/${item.max}`}
             </span>
           </div>
         ))}
       </div>
-      <p className="text-[11px] text-slate-400 mt-3">
-        {t(lang, 'heuristic')} {pick(lang, 'Weights', 'ওজন')}: MX 20, SPF 25, DMARC 25, DKIM 20, PTR 10.
+      <p className="text-[11px] text-slate-600 mt-3">
+        {t(lang, 'heuristic')} {weights && <>{pick(lang, 'Weights counted', 'হিসাবে ধরা ওজন')}: {weights}.</>}
+        {result.partial && <> {pick(lang, 'Some checks were unknown and excluded — score is partial.', 'কিছু চেক অজানা ছিল ও বাদ দেওয়া হয়েছে — স্কোর আংশিক।')}</>}
       </p>
     </section>
   );
 }
 
 /* ---------------- IPv6 + WebRTC leak check ---------------- */
-export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lang }) {
-  const [ips, setIps] = useState<{ ipv4: string | null; ipv6: string | null } | null>(null);
+export function LeakCheckCard({ lang }: { publicIp?: string; lang: Lang }) {
+  const [ips, setIps] = useState<{ ipv4: string | null; ipv6: string | null; ipv4Known: boolean; ipv6Known: boolean } | null>(null);
   const [candidates, setCandidates] = useState<string[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -313,6 +343,7 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
       const [visitorResult, candResult] = await Promise.allSettled([fetchVisitorIps(), collectWebRtcCandidates()]);
       if (seq !== runSeq.current) return;
       if (visitorResult.status === 'fulfilled') setIps(visitorResult.value);
+      else setIps(null); // failed check: previous IPs must not verdict this run
       if (candResult.status === 'fulfilled') setCandidates(candResult.value);
       else {
         setCandidates(null);
@@ -330,7 +361,9 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
 
   const publicCandidates = (candidates || []).filter((c) => !isPrivateIpAddress(c));
   const localCandidates = (candidates || []).filter((c) => isPrivateIpAddress(c));
-  const knownPublicIps = [publicIp, ips?.ipv4, ips?.ipv6]
+  // Only the visitor's own detected IPs count for leak comparison — never
+  // the searched host's IP (publicIp prop), and never when detection failed.
+  const knownPublicIps = [ips?.ipv4, ips?.ipv6]
     .filter((ip): ip is string => Boolean(ip))
     .map(normalizeIpAddress);
   const canCompareLeak = knownPublicIps.length > 0;
@@ -339,7 +372,7 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
     : [];
 
   return (
-    <section className={card}>
+    <section className={`${card} ${ips || candidates !== null ? '' : 'no-print'}`}>
       <h2 className={h2}><ShieldAlert className="h-5 w-5 text-rose-600" />{t(lang, 'leakCheck')}</h2>
       <p className="text-xs text-slate-500 mt-1">{t(lang, 'yourConnection')}</p>
       <button onClick={run} disabled={loading} className={`${btn} mt-3`}>
@@ -351,14 +384,18 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
         <div className="mt-4 space-y-2 text-xs">
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex justify-between gap-2 flex-wrap">
             <span className="font-semibold text-slate-700">IPv4</span>
-            <span className="font-mono text-slate-800 break-all">{ips.ipv4 || pick(lang, 'Not detected', 'শনাক্ত হয়নি')}</span>
+            <span className="font-mono text-slate-800 break-all">{ips.ipv4 || (ips.ipv4Known ? pick(lang, 'Not detected', 'শনাক্ত হয়নি') : pick(lang, 'Unknown — check failed', 'অজানা — চেক ব্যর্থ হয়েছে'))}</span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex justify-between gap-2 flex-wrap">
             <span className="font-semibold text-slate-700">IPv6</span>
-            <span className="font-mono text-slate-800 break-all">{ips.ipv6 || pick(lang, 'Not detected', 'শনাক্ত হয়নি')}</span>
+            <span className="font-mono text-slate-800 break-all">{ips.ipv6 || (ips.ipv6Known ? pick(lang, 'Not detected', 'শনাক্ত হয়নি') : pick(lang, 'Unknown — check failed', 'অজানা — চেক ব্যর্থ হয়েছে'))}</span>
           </div>
           <p className={`p-2.5 rounded-lg font-semibold ${ips.ipv6 ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'}`}>
-            {ips.ipv6 ? pick(lang, 'IPv6-ready: your connection has working IPv6.', 'IPv6 প্রস্তুত: আপনার কানেকশনে IPv6 কাজ করছে।') : pick(lang, 'No IPv6 detected — your connection appears IPv4-only.', 'IPv6 শনাক্ত হয়নি — কানেকশনটি শুধু IPv4 মনে হচ্ছে।')}
+            {ips.ipv6
+              ? pick(lang, 'IPv6-ready: your connection has working IPv6.', 'IPv6 প্রস্তুত: আপনার কানেকশনে IPv6 কাজ করছে।')
+              : ips.ipv6Known
+                ? pick(lang, 'No IPv6 detected — your connection appears IPv4-only.', 'IPv6 শনাক্ত হয়নি — কানেকশনটি শুধু IPv4 মনে হচ্ছে।')
+                : pick(lang, 'IPv6 status unknown — the detection check failed, so this is not an “IPv4-only” result. Run again to retry.', 'IPv6 অবস্থা অজানা — শনাক্তকরণ চেক ব্যর্থ হয়েছে, তাই এটি “শুধু IPv4” ফল নয়। আবার চালিয়ে চেষ্টা করুন।')}
           </p>
         </div>
       )}
@@ -379,7 +416,9 @@ export function LeakCheckCard({ publicIp, lang }: { publicIp?: string; lang: Lan
                   ? (lang === 'bn'
                       ? `সম্ভাব্য লিক: WebRTC ${leakCandidates.join(', ')} প্রকাশ করছে, যা আপনার শনাক্ত পাবলিক IP থেকে আলাদা। VPN হয়তো WebRTC ঢাকছে না।`
                       : `Possible leak: WebRTC exposes ${leakCandidates.join(', ')}, which differs from your detected public IP. A VPN may not be covering WebRTC.`)
-                  : pick(lang, 'No WebRTC leak detected: exposed addresses match your public IP (or none are exposed).', 'WebRTC লিক শনাক্ত হয়নি: প্রকাশিত ঠিকানা আপনার পাবলিক IP-এর সাথে মিলেছে (বা কিছুই প্রকাশ পায়নি)।')}
+                  : publicCandidates.length === 0
+                    ? pick(lang, 'No public WebRTC address exposed.', 'কোনো পাবলিক WebRTC ঠিকানা প্রকাশ পায়নি।')
+                    : pick(lang, 'No WebRTC leak detected: exposed addresses match your public IP.', 'WebRTC লিক শনাক্ত হয়নি: প্রকাশিত ঠিকানা আপনার পাবলিক IP-এর সাথে মিলেছে।')}
               </p>
             </>
           )}
@@ -455,6 +494,11 @@ interface BulkRow {
 
 export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host: string) => void }) {
   const [text, setText] = useState('');
+  const [emptyHint, setEmptyHint] = useState(false);
+  // Count unique hosts (canonical dedupe), not raw lines, so duplicates
+  // of one host do not inflate the "skipped" notice.
+  const enteredCount = parseBulkInput(text, 100000).length;
+  const skippedCount = Math.max(0, enteredCount - 20);
   const [rows, setRows] = useState<BulkRow[]>([]);
   const [running, setRunning] = useState(false);
   const cancelRef = useRef(false);
@@ -462,7 +506,11 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
 
   const run = async () => {
     const queries = parseBulkInput(text, 20);
-    if (queries.length === 0) return;
+    if (queries.length === 0) {
+      setEmptyHint(true);
+      return;
+    }
+    setEmptyHint(false);
     cancelRef.current = false;
     const seq = ++runSeq.current;
     setRunning(true);
@@ -490,7 +538,7 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
             isp: details.connection.isp || details.connection.org || '',
             http: details.dnsData?.httpStatus
               ? details.dnsData.httpStatus.online
-                ? `${pick(lang, 'Online', 'অনলাইন')} ${details.dnsData.httpStatus.latencyMs ?? ''}ms`
+                ? `${pick(lang, 'Responded', 'সাড়া দিয়েছে')} ${details.dnsData.httpStatus.latencyMs ?? ''}ms`
                 : pick(lang, 'Unreachable', 'পৌঁছানো যায়নি')
               : '',
             sslDays: null,
@@ -552,18 +600,30 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
   };
 
   return (
-    <section className={card}>
+    <section className={`${card} ${rows.length ? '' : 'no-print'}`}>
       <h2 className={h2}><ListChecks className="h-5 w-5 text-teal-600" />{t(lang, 'bulk')}</h2>
       <textarea
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) setEmptyHint(false); }}
         placeholder={t(lang, 'bulkPlaceholder')}
         rows={4}
         className="mt-3 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 outline-none resize-y"
         aria-label={pick(lang, 'Bulk hosts', 'বাল্ক হোস্ট')}
       />
+      {skippedCount > 0 && (
+        <p role="note" className="mt-2 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+          {lang === 'bn'
+            ? `শুধু প্রথম ২০টি হোস্ট চেক করা হবে — বাকি ${skippedCount}টি বাদ যাবে।`
+            : `Only the first 20 hosts will be checked — ${skippedCount} extra ${skippedCount === 1 ? 'host is' : 'hosts are'} skipped.`}
+        </p>
+      )}
+      {emptyHint && (
+        <p role="status" className="mt-2 text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          {pick(lang, 'Add at least one domain or IP first (one per line, max 20).', 'আগে অন্তত একটি ডোমেইন বা IP যোগ করুন (প্রতি লাইনে একটি, সর্বোচ্চ ২০)।')}
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button onClick={run} disabled={running || !text.trim()} className={btn}>
+        <button onClick={run} disabled={running} className={btn}>
           {running ? t(lang, 'checking') : t(lang, 'run')}
         </button>
         {running && (
@@ -587,17 +647,23 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
       </div>
 
       {rows.length > 0 && (
-        <div className="mt-4 overflow-x-auto -mx-1 px-1">
-          <table className="w-full min-w-[640px] text-xs border-collapse">
+        <div className="mt-4 -mx-1 px-1">
+          <table className="w-full table-fixed text-xs border-collapse">
+            <colgroup>
+              <col className="w-[36%] sm:w-[22%]" /><col className="w-[32%] sm:w-[18%]" />
+              <col className="w-[32%] sm:w-[16%]" /><col className="hidden sm:table-column sm:w-[16%]" />
+              <col className="hidden md:table-column md:w-[12%]" /><col className="hidden md:table-column md:w-[8%]" />
+              <col className="hidden lg:table-column lg:w-[8%]" />
+            </colgroup>
             <thead>
-              <tr className="border-b border-slate-200 text-left text-slate-400 uppercase tracking-wide">
-                <th className="py-2 pr-3">{pick(lang, 'Host', 'হোস্ট')}</th>
-                <th className="py-2 pr-3">IP</th>
-                <th className="py-2 pr-3">{pick(lang, 'Location', 'অবস্থান')}</th>
-                <th className="py-2 pr-3">ISP</th>
-                <th className="py-2 pr-3">HTTP</th>
-                <th className="py-2 pr-3">{pick(lang, 'SSL days', 'SSL দিন')}</th>
-                <th className="py-2">{pick(lang, 'Expiry', 'মেয়াদ শেষ')}</th>
+              <tr className="border-b border-slate-200 text-left text-slate-600 uppercase tracking-wide">
+                <th className="py-2 pr-2">{pick(lang, 'Host', 'হোস্ট')}</th>
+                <th className="py-2 pr-2">IP</th>
+                <th className="py-2 pr-2">{pick(lang, 'Location', 'অবস্থান')}</th>
+                <th className="py-2 pr-2 hidden sm:table-cell">ISP</th>
+                <th className="py-2 pr-2 hidden md:table-cell">HTTP</th>
+                <th className="py-2 pr-2 hidden md:table-cell">{pick(lang, 'SSL days', 'SSL দিন')}</th>
+                <th className="py-2 hidden lg:table-cell">{pick(lang, 'Expiry', 'মেয়াদ শেষ')}</th>
               </tr>
             </thead>
             <tbody>
@@ -608,12 +674,12 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
                   className={`border-b border-slate-100 last:border-0 ${r.status === 'ok' ? 'cursor-pointer hover:bg-blue-50/60' : ''}`}
                   title={r.status === 'ok' ? pick(lang, 'Open full lookup', 'সম্পূর্ণ খোঁজ খুলুন') : undefined}
                 >
-                  <td className="py-2 pr-3 font-mono font-semibold text-slate-800 break-all">
+                  <td className="py-2 pr-2 font-mono font-semibold text-slate-800 break-all">
                     {r.status === 'ok' ? (
                       <button
                         type="button"
                         onClick={(e) => { e.stopPropagation(); onSelect(r.query); }}
-                        className="text-left font-mono font-semibold text-blue-700 hover:underline break-all cursor-pointer"
+                        className="inline-flex min-h-10 items-center text-left font-mono font-semibold text-blue-700 hover:underline break-all cursor-pointer max-w-full"
                         aria-label={`${pick(lang, 'Open full lookup for', 'সম্পূর্ণ খোঁজ খুলুন:')} ${r.query}`}
                       >
                         <Globe2 className="h-3.5 w-3.5 inline mr-1 text-slate-400" />{r.query}
@@ -623,18 +689,18 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
                     )}
                   </td>
                   {r.status === 'error' ? (
-                    <td colSpan={6} className="py-2 text-rose-600">{r.error}</td>
+                    <td colSpan={6} className="py-2 pr-2 text-rose-700 break-words [overflow-wrap:anywhere]">{r.error && r.error.length > 160 ? `${r.error.slice(0, 157)}…` : r.error}</td>
                   ) : r.status === 'ok' ? (
                     <>
-                      <td className="py-2 pr-3 font-mono">{r.ip}</td>
-                      <td className="py-2 pr-3">{r.location}</td>
-                      <td className="py-2 pr-3">{r.isp || '—'}</td>
-                      <td className="py-2 pr-3">{r.http || '—'}</td>
-                      <td className="py-2 pr-3">{r.sslDays ?? '—'}</td>
-                      <td className="py-2">{r.expiry || '—'}</td>
+                      <td className="py-2 pr-2 font-mono break-words [overflow-wrap:anywhere]">{r.ip}</td>
+                      <td className="py-2 pr-2 break-words">{r.location}</td>
+                      <td className="py-2 pr-2 hidden sm:table-cell break-words">{r.isp || '—'}</td>
+                      <td className="py-2 pr-2 hidden md:table-cell">{r.http || '—'}</td>
+                      <td className="py-2 pr-2 hidden md:table-cell">{r.sslDays ?? '—'}</td>
+                      <td className="py-2 hidden lg:table-cell">{r.expiry || '—'}</td>
                     </>
                   ) : (
-                    <td colSpan={6} className="py-2 text-slate-400">{r.status === 'running' ? t(lang, 'checking') : pick(lang, 'Queued', 'অপেক্ষমাণ')}</td>
+                    <td colSpan={6} className="py-2 text-slate-600">{r.status === 'running' ? t(lang, 'checking') : pick(lang, 'Queued', 'অপেক্ষমাণ')}</td>
                   )}
                 </tr>
               ))}

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { pick, type Lang } from '../i18n';
+import { displayDomain, formatDate, formatNumber, pick, type Lang } from '../i18n';
 import { AlertTriangle, GitCompareArrows } from 'lucide-react';
 import type { IPDetails, RdapInfo, SslInfo } from '../types';
 import { fetchIPDetails, sanitizeInput } from '../services/ipService';
@@ -31,13 +31,6 @@ async function loadSide(query: string, details?: IPDetails): Promise<SideData> {
   return { label: domain || query || d.ip, details: d, rdap, ssl };
 }
 
-function fmtDate(iso?: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? iso
-    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
 
 export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
@@ -46,6 +39,7 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
   const [right, setRight] = useState<SideData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failedQuery, setFailedQuery] = useState('');
   const runSeq = useRef(0);
 
   const handleCompare = async (e: FormEvent) => {
@@ -54,24 +48,31 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
     if (!query) return;
     const parsed = sanitizeInput(query);
     if (!parsed.isIP && !parsed.isDomain) {
+      setFailedQuery(query.slice(0, 80));
       setError(L('Enter a valid domain or IP to compare.', 'তুলনার জন্য সঠিক ডোমেইন বা IP দিন।'));
       return;
     }
+    setFailedQuery('');
     const seq = ++runSeq.current;
     setLoading(true);
     setError(null);
-    setRight(null);
+    // Keep the previous table until a new comparison fully succeeds, so a
+    // failed compare shows it labelled "previous" instead of vanishing.
     try {
       const [l, r] = await Promise.allSettled([
         loadSide(currentQuery || current.ip, current),
         loadSide(query),
       ]);
       if (seq !== runSeq.current) return;
-      if (l.status === 'fulfilled') setLeft(l.value);
-      if (r.status === 'fulfilled') {
+      if (l.status === 'fulfilled' && r.status === 'fulfilled') {
+        setLeft(l.value);
         setRight(r.value);
-      } else {
-        setError(r.reason?.message || L(`Could not look up "${query}".`, `"${query}" খোঁজা যায়নি।`));
+      } else if (l.status !== 'fulfilled') {
+        setFailedQuery(query.slice(0, 80));
+        setError(l.reason?.message || L('Could not load the current host for comparison.', 'তুলনার জন্য বর্তমান হোস্ট লোড করা যায়নি।'));
+      } else if (r.status !== 'fulfilled') {
+        setFailedQuery(query.slice(0, 80));
+        setError(r.reason?.message || L(`Could not look up "${query.slice(0, 80)}".`, `"${query.slice(0, 80)}" খোঁজা যায়নি।`));
       }
     } finally {
       if (seq === runSeq.current) setLoading(false);
@@ -80,7 +81,7 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
 
   const rows: { label: string; get: (s: SideData) => string }[] = [
     { label: L('Host', 'হোস্ট'), get: (s) => s.label },
-    { label: L('Resolved IP', 'সমাধান হওয়া IP'), get: (s) => s.details.ip },
+    { label: L('Resolved IP', 'প্রাপ্ত IP'), get: (s) => s.details.ip },
     { label: L('Location', 'অবস্থান'), get: (s) => `${s.details.city}, ${s.details.country}` },
     { label: L('ISP', 'ISP'), get: (s) => s.details.connection.isp || s.details.connection.org || '—' },
     { label: L('ASN', 'ASN'), get: (s) => (s.details.connection.asn ? `AS${s.details.connection.asn}` : '—') },
@@ -111,17 +112,17 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
       label: L('Domain expiry', 'ডোমেইনের মেয়াদ'),
       get: (s) =>
         s.rdap?.expiresAt
-          ? `${fmtDate(s.rdap.expiresAt)}${s.rdap.daysToExpiry !== null && s.rdap.daysToExpiry !== undefined ? ` (${s.rdap.daysToExpiry} days)` : ''}`
+          ? `${formatDate(lang, s.rdap.expiresAt)}${s.rdap.daysToExpiry !== null && s.rdap.daysToExpiry !== undefined ? ` (${formatNumber(lang, s.rdap.daysToExpiry)} ${L('days', 'দিন')})` : ''}`
           : '—',
     },
     {
       label: L('SSL days remaining', 'SSL বাকি দিন'),
-      get: (s) => (s.ssl ? `${s.ssl.daysRemaining} ${L('days', 'দিন')} (${s.ssl.issuer})` : '—'),
+      get: (s) => (s.ssl ? `${formatNumber(lang, s.ssl.daysRemaining)} ${L('days', 'দিন')} (${s.ssl.issuer})` : '—'),
     },
   ];
 
   return (
-    <section className="rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
+    <section className={`rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 ${left && right ? '' : 'no-print'}`}>
       <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
         <GitCompareArrows className="h-5 w-5 text-indigo-600" />
         {L('Compare with another host', 'অন্য হোস্টের সাথে তুলনা')}
@@ -143,7 +144,7 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
         <button
           type="submit"
           disabled={loading || !input.trim()}
-          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className="inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
         >
           {loading ? L('Comparing…', 'তুলনা হচ্ছে…') : L('Compare', 'তুলনা')}
         </button>
@@ -163,22 +164,30 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
         </div>
       )}
 
+      {!loading && left && right && failedQuery && (
+        <p role="note" className="mt-3 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3 break-words">
+          {lang === 'bn'
+            ? `নিচের টেবিলটি আগের তুলনা — "${failedQuery}"-এর তুলনা ব্যর্থ হয়েছে।`
+            : `The table below is the previous comparison — comparing "${failedQuery}" failed.`}
+        </p>
+      )}
       {!loading && left && right && (
-        <div className="mt-4 overflow-x-auto -mx-1 px-1">
-          <table className="w-full min-w-[520px] text-xs border-collapse">
+        <div className="mt-4 -mx-1 px-1">
+          <table className="w-full table-fixed text-[11px] sm:text-xs border-collapse">
+            <colgroup><col className="w-[27%]" /><col className="w-[36.5%]" /><col className="w-[36.5%]" /></colgroup>
             <thead>
               <tr className="border-b border-slate-200">
-                <th className="text-left py-2 pr-3 text-slate-400 font-semibold uppercase tracking-wide w-36">{L('Field', 'ক্ষেত্র')}</th>
-                <th className="text-left py-2 pr-3 font-mono font-bold text-slate-900 break-all">{left.label}</th>
-                <th className="text-left py-2 font-mono font-bold text-slate-900 break-all">{right.label}</th>
+                <th className="text-left py-2 pr-2 text-slate-600 font-semibold uppercase tracking-wide">{L('Field', 'ক্ষেত্র')}</th>
+                <th className="text-left py-2 pr-2 font-mono font-bold text-slate-900 break-all">{displayDomain(left.label)}</th>
+                <th className="text-left py-2 font-mono font-bold text-slate-900 break-all">{displayDomain(right.label)}</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.label} className="border-b border-slate-100 last:border-0">
-                  <td className="py-2 pr-3 text-slate-400 font-semibold">{row.label}</td>
-                  <td className="py-2 pr-3 text-slate-800 break-all align-top">{row.get(left)}</td>
-                  <td className="py-2 text-slate-800 break-all align-top">{row.get(right)}</td>
+                  <td className="py-2 pr-2 text-slate-600 font-semibold break-words align-top">{row.label}</td>
+                  <td className="py-2 pr-2 text-slate-800 break-words [overflow-wrap:anywhere] align-top">{row.get(left)}</td>
+                  <td className="py-2 text-slate-800 break-words [overflow-wrap:anywhere] align-top">{row.get(right)}</td>
                 </tr>
               ))}
             </tbody>

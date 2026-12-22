@@ -32,7 +32,7 @@ CheckHost is a client-side network intelligence dashboard for developers, sysadm
 | **IPv6 & WebRTC leak** | Visitor's own IPv4/IPv6 detection plus WebRTC ICE candidate check against the detected public IP |
 | **Bulk check** | Up to 20 domains/IPs, concurrency-capped with cancel, per-row status, CSV/JSON export |
 | **Dark mode & Bangla UI** | Light/dark/system theme and English/বাংলা interface switch, both persisted |
-| **PWA & PDF report** | Installable manifest + careful service worker (network-first navigations, API never cached); Print / Save PDF report of the current lookup |
+| **PWA & PDF report** | Installable manifest (PNG 192/512 + maskable icons) + careful service worker (network-first navigations, app shell and lazy map chunks precached for first-visit offline use, API never cached); Print / Save PDF report of the current lookup |
 | **Connectivity** | Client-side latency measurements and HTTP/HTTPS reachability checks |
 | **Security signals** | Proxy, VPN, Tor, hosting, and datacenter indicators where data is available |
 | **Cloudflare edge** | Colo, protocol, TLS, WARP, and edge response diagnostics |
@@ -75,7 +75,7 @@ The development server runs at [http://localhost:3000](http://localhost:3000).
 ### Production checks
 
 ```bash
-npm test       # Parser logic tests (RDAP/SSL/DNS security/share link)
+npm test       # Logic tests: pro suite + DNS Lab suite (106 checks at v2.4.2; count grows with fixes)
 npm run lint   # TypeScript check
 npm run build  # Production bundle in dist/
 npm run preview
@@ -99,6 +99,8 @@ src/
 
 Pushes to `main` automatically run the workflow in [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml). The workflow installs dependencies with `npm ci`, runs the typecheck and logic tests, runs the Vite production build, uploads `dist/`, and deploys to GitHub Pages.
 
+npm is the canonical package manager (`package-lock.json`, used by CI with `npm ci`). A legacy `bun.lock` from the project's AI-Studio origin is still in the repo root and is not used — ignore it (removal is a manual GitHub-web cleanup, like the stale root `script.js`/`style.css`, the old zip and `docs/`).
+
 The production site uses the custom domain [ip-checker.ashraf-dev71.tech](https://ip-checker.ashraf-dev71.tech/), configured through [`public/CNAME`](public/CNAME).
 
 ## Data and privacy
@@ -108,6 +110,8 @@ Honest limits: the DNS Lab runs in the browser, so it cannot do AXFR zone transf
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 
 ## Changelog
+
+- **v2.4.2** — In-depth bug-test fix pass (full problem list in the release notes): service worker now precaches the lazy map/leaflet chunks too, so the map works offline after the first visit (cache bumped to `checkhost-v2.4.2-shell` — the SW cache name is bumped by hand each release, it cannot import `package.json`); real PNG PWA icons generated from the Shield Check logo (192/512/maskable, Apple touch 180); SEO/meta unchanged by owner decision; Content-Security-Policy + referrer-policy meta added (script-src locked to self + theme-script hash; connect/img allow https: for user-chosen DoH resolvers, searched-host favicons and map tiles; stripped automatically in `vite dev` so HMR keeps working); Google Fonts preconnect moved up + stylesheet preloaded (`display=swap` kept); `vite`/build tools moved out of `dependencies` into `devDependencies` (duplicate `vite` removed, lockfile root version corrected from stale 2.3.1); stale AI-Studio `metadata.json`/`.env.example` Gemini claims removed — the app needs no env vars or API keys. Logic fixes: stalled response bodies no longer hang forever (timeout covers body + cancel), RDAP timeout/IPv6 encoding fixed (WHOIS works for IPv6), propagation empty-answer group can no longer fake "no records", unknown SPF/CAA/SSL/subdomain/leak states are honest UNKNOWN instead of false "missing/none", all invented fallback data removed (no fake ISP/city/coordinates/connection type), NXDOMAIN gets no health score, Null MX no longer inflates the email score, DMARC pct/spacing handled, strict IPv6 parsing, snapshot salvage + cap on load, bulk canonical dedupe, custom resolver blocks loopback/LAN. UI fixes: stale previous-host results are labelled after a failed lookup, browser Back returns to the previous lookup, Enter works during a running lookup, map layer menu no longer clips at 390px, Bulk/Compare tables fit phones, ≥40px touch targets, Bangla strings completed, contrast raised, modal focus trap + return, ErrorBoundary retry everywhere incl. app shell, DNS Lab lazy-loaded (main bundle 447→412 kB), Lab NXDOMAIN/subdomain honesty, sticky Lab tab strip, aria-live announcements, animated score rings/tab underline/skeleton shimmer polish (reduced-motion safe). Tests 72 → 106.
 
 - **v2.4.1** — DNS Lab test-out fixes (3 problems found, 3 fixed): DNS Lab tab pills overlapped/clipped on phone width (flex shrink + coarse-pointer 40px min-width) — pills are now flex-none/nowrap in a clean horizontal scroll strip with the active pill auto-scrolled into view, same protection audited/applied to record-type chips and dashboard DNS tabs; propagation no longer shows a misleading "% agree" when there is no majority (e.g. four different anycast answers now read "No majority — answers differ (largest group 1/4, 25% share…)"; "% agree" only with a real >50% majority — fixed in the lab summary card, propagation tab, dashboard propagation card and print summary, EN + Bangla); returning to `#/dns-lab` without `?domain=` now restores the last domain tested this session (prefilled + auto-run with fresh results; explicit `?domain=` still wins). Speed race resolver set confirmed as 4 (Google/Cloudflare/AliDNS/DNS.SB). Service-worker cache bumped.
 

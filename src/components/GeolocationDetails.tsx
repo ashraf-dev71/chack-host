@@ -41,7 +41,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
           setLocalTime(formatter.format(now));
         }
       } catch {
-        setLocalTime(details.timezone.currentTime || 'N/A');
+        setLocalTime(details.timezone.currentTime || L('N/A', 'প্রযোজ্য নয়'));
       }
     };
 
@@ -57,7 +57,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       iconBg: 'bg-blue-50',
       label: L('Country & Code', 'দেশ ও কোড'),
       val: (
-        <span className="flex items-center gap-2">
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
           <span>{details.countryFlag}</span>
           <span>{details.country}</span>
           <span className="text-xs font-mono text-slate-500">({details.countryCode})</span>
@@ -94,8 +94,12 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       iconColor: 'text-purple-600',
       iconBg: 'bg-purple-50',
       label: L('Coordinates', 'স্থানাঙ্ক'),
-      val: `${details.latitude.toFixed(5)}, ${details.longitude.toFixed(5)}`,
-      sub: `Lat: ${details.latitude} • Lng: ${details.longitude}`,
+      val: details.latitude !== null && details.longitude !== null && !(details.latitude === 0 && details.longitude === 0)
+        ? `${details.latitude.toFixed(5)}, ${details.longitude.toFixed(5)}`
+        : L('Unknown', 'অজানা'),
+      sub: details.latitude !== null && details.longitude !== null && !(details.latitude === 0 && details.longitude === 0)
+        ? `${L('Lat', 'অক্ষাংশ')}: ${details.latitude} • ${L('Lng', 'দ্রাঘিমাংশ')}: ${details.longitude}`
+        : L('Coordinates not reported by provider', 'প্রদানকারী স্থানাঙ্ক জানায়নি'),
       isMono: true,
     },
     {
@@ -103,7 +107,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       iconColor: 'text-rose-600',
       iconBg: 'bg-rose-50',
       label: L('Calling Code & Capital', 'কলিং কোড ও রাজধানী'),
-      val: details.callingCode ? `+${details.callingCode}` : 'N/A',
+      val: details.callingCode ? `+${details.callingCode}` : L('N/A', 'প্রযোজ্য নয়'),
       sub: details.capital ? `${L('Capital', 'রাজধানী')}: ${details.capital}` : undefined,
     },
     {
@@ -111,7 +115,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       iconColor: 'text-yellow-600',
       iconBg: 'bg-yellow-50',
       label: L('Currency', 'মুদ্রা'),
-      val: details.currency ? `${details.currency.name} (${details.currency.code})` : 'N/A',
+      val: details.currency ? `${details.currency.name} (${details.currency.code})` : L('N/A', 'প্রযোজ্য নয়'),
       sub: details.currency?.symbol ? `${L('Symbol', 'প্রতীক')}: ${details.currency.symbol}` : undefined,
     },
     {
@@ -136,13 +140,20 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
         </div>
       </div>
 
+      {details.geoKnown === false && (
+        <p role="note" className="mt-4 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3">
+          {lang === 'bn'
+            ? 'জিওলোকেশন অজানা — প্রদানকারীদের কাছে পৌঁছানো যায়নি।'
+            : (details.geoError || 'Geolocation unknown — providers unreachable.')}
+        </p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
         {items.map((item, index) => {
           const Icon = item.icon;
           return (
             <div
               key={index}
-              className="p-4 rounded-xl bg-slate-50/80 border border-slate-100 hover:border-slate-200 transition-all flex flex-col justify-between"
+              className="p-4 rounded-xl bg-slate-50/80 border border-slate-100 hover:border-slate-200 transition-all flex flex-col justify-between min-w-0"
             >
               <div className="flex items-center gap-2.5 mb-2">
                 <div className={`p-1.5 rounded-md ${item.iconBg} ${item.iconColor}`}>
@@ -153,11 +164,11 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
                 </span>
               </div>
               <div>
-                <div className={`text-sm font-semibold text-slate-800 ${item.isMono ? 'font-mono' : ''}`}>
+                <div className={`text-sm font-semibold text-slate-800 break-words min-w-0 ${item.isMono ? 'font-mono' : ''}`}>
                   {item.val}
                 </div>
                 {item.sub && (
-                  <div className="text-xs text-slate-500 mt-1 truncate">
+                  <div className="text-xs text-slate-500 mt-1 break-words">
                     {item.sub}
                   </div>
                 )}

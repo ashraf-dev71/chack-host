@@ -4,10 +4,10 @@
    CORS-verified resolvers as the dashboard: Google, Cloudflare, AliDNS,
    DNS.SB. Quad9 has no browser JSON API and is not claimed. */
 import { fetchWithTimeout, DKIM_SELECTORS } from './proService.ts';
-import { parseDkimRecord, parseDmarc, parseSpf, propagationSummary } from './proLogic.ts';
+import { parseDkimRecordInfo, parseDmarc, parseSpf, propagationSummary } from './proLogic.ts';
 import {
-  DNS_RECORD_TYPES, parseDohResponse, randomLabel, wildcardVerdict,
-  danglingCnameRisk, countSpfLookups, findSpfRecord, parseTagRecord,
+  DNS_RECORD_TYPES, parseDohResponse, randomLabel, wildcardVerdictMulti, caaRestrictsIssuance,
+  danglingCnameRisk, countSpfLookups, findSpfRecord, findSpfRecords, isLikelySubdomain, parseTagRecord,
   reverseDnsName, fcrdnsVerdict, median, rankSpeed, dnssecVerdict,
   wwwConsistency, dnsHealthScore, customResolverUrl,
   type DohResult, type SpeedEntry, type CheckStatus, type DanglingRisk,
@@ -81,10 +81,16 @@ export interface EmailDeep {
     chain: { domain: string; mechanisms: number }[]; loops: string[];
   };
   dmarc: { status: CheckStatus; record: string | null; detail: string; tags: Record<string, string> };
-  dkim: { foundSelectors: string[]; testedSelectors: string[]; known: boolean };
-  bimi: { status: 'present' | 'missing' | 'unknown'; record: string | null; tags: Record<string, string> };
-  mtaSts: { status: 'present' | 'missing' | 'unknown'; record: string | null; tags: Record<string, string> };
-  tlsRpt: { status: 'present' | 'missing' | 'unknown'; record: string | null; tags: Record<string, string> };
+  dkim: {
+    foundSelectors: string[]; testedSelectors: string[];
+    /** Selectors with a key only in t=y testing mode (not production). */
+    testingSelectors: string[];
+    /** true only when EVERY selector answered — partial failure is unknown. */
+    known: boolean;
+  };
+  bimi: TagStatusResult;
+  mtaSts: TagStatusResult;
+  tlsRpt: TagStatusResult;
 }
 
 async function txtAt(name: string, signal?: AbortSignal): Promise<string[] | null> {
@@ -93,14 +99,33 @@ async function txtAt(name: string, signal?: AbortSignal): Promise<string[] | nul
   return r.answers.map((a) => a.data);
 }
 
-function tagStatus(records: string[] | null, prefix: RegExp): {
-  status: 'present' | 'missing' | 'unknown'; record: string | null; tags: Record<string, string>;
-} {
-  if (records === null) return { status: 'unknown', record: null, tags: {} };
+export interface TagStatusResult {
+  /** 'incomplete' = version tag present but a required tag is missing —
+   *  never a green "present". */
+  status: 'present' | 'incomplete' | 'missing' | 'unknown';
+  record: string | null;
+  tags: Record<string, string>;
+  detail: string;
+}
+
+function tagStatus(
+  records: string[] | null, prefix: RegExp,
+  required: { tag: string; valid: (value: string) => boolean; label: string },
+): TagStatusResult {
+  if (records === null) {
+    return { status: 'unknown', record: null, tags: {}, detail: 'Lookup failed — status unknown.' };
+  }
   const record = records.find((t) => prefix.test(t.trim())) || null;
-  return record
-    ? { status: 'present', record, tags: parseTagRecord(record) }
-    : { status: 'missing', record: null, tags: {} };
+  if (!record) return { status: 'missing', record: null, tags: {}, detail: 'No record found.' };
+  const tags = parseTagRecord(record);
+  const value = tags[required.tag] || '';
+  if (!value || !required.valid(value)) {
+    return {
+      status: 'incomplete', record, tags,
+      detail: `Record present but incomplete — missing/invalid ${required.label}, so it will not work as published.`,
+    };
+  }
+  return { status: 'present', record, tags, detail: 'Record present with required tags.' };
 }
 
 export async function fetchEmailDeep(
@@ -113,7 +138,7 @@ export async function fetchEmailDeep(
     txtAt(`_smtp._tls.${domain}`, signal),
     Promise.all(DKIM_SELECTORS.map(async (selector) => {
       const records = await txtAt(`${selector}._domainkey.${domain}`, signal);
-      return { selector, known: records !== null, record: records ? parseDkimRecord(records) : null };
+      return { selector, known: records !== null, info: records ? parseDkimRecordInfo(records) : null };
     })),
   ]);
 
@@ -135,13 +160,21 @@ export async function fetchEmailDeep(
         lookupCount: null, overLimit: false, countUnknown: false, chain: [], loops: [],
       };
     } else {
-      const counted = await countSpfLookups(record, (d) => txtAt(d, signal));
+      const allSpf = findSpfRecords(rootTxt);
+      const counted = await countSpfLookups(record, (d) => txtAt(d, signal), {
+        rootDomain: domain,
+        extraRecords: allSpf.slice(1),
+      });
+      const incomplete = counted.unknown || counted.loops.length > 0;
       spf = {
-        status: counted.overLimit ? 'warn' : status,
+        // Unknown nested count could exceed 10 (permerror) — never a pass.
+        status: counted.overLimit || incomplete ? 'warn' : status,
         record,
         detail: counted.overLimit
           ? `${parsed.detail} But it needs ${counted.count} DNS lookups — over the RFC 7208 limit of 10, receivers may return permerror.`
-          : parsed.detail,
+          : incomplete
+            ? `${parsed.detail} But the DNS-lookup count is incomplete (${counted.count} counted so far${counted.loops.length ? `, loop via ${counted.loops.join(', ')}` : ', a nested include lookup failed'}) — the real count is unknown and could exceed the RFC 7208 limit of 10.`
+            : parsed.detail,
         lookupCount: counted.count, overLimit: counted.overLimit,
         countUnknown: counted.unknown, chain: counted.chain, loops: counted.loops,
       };
@@ -162,13 +195,25 @@ export async function fetchEmailDeep(
       tags: dmarcRecord ? parseTagRecord(dmarcRecord) : {},
     },
     dkim: {
-      foundSelectors: dkimResults.filter((r) => r.record).map((r) => r.selector),
+      foundSelectors: dkimResults.filter((r) => r.info?.record).map((r) => r.selector),
       testedSelectors: DKIM_SELECTORS,
-      known: dkimResults.some((r) => r.known),
+      testingSelectors: dkimResults
+        .filter((r) => !r.info?.record && r.info?.testingRecord)
+        .map((r) => r.selector),
+      known: dkimResults.every((r) => r.known),
     },
-    bimi: tagStatus(bimiTxt, /^v=BIMI1(\s|;|$)/i),
-    mtaSts: tagStatus(mtaTxt, /^v=STSv1(\s|;|$)/i),
-    tlsRpt: tagStatus(tlsTxt, /^v=TLSRPTv1(\s|;|$)/i),
+    bimi: tagStatus(bimiTxt, /^v=BIMI1(\s|;|$)/i, {
+      tag: 'l', label: 'l= logo URI',
+      valid: (v) => /^https:\/\/\S+$/i.test(v),
+    }),
+    mtaSts: tagStatus(mtaTxt, /^v=STSv1(\s|;|$)/i, {
+      tag: 'id', label: 'id= policy id',
+      valid: (v) => /^[A-Za-z0-9_-]{1,64}$/.test(v),
+    }),
+    tlsRpt: tagStatus(tlsTxt, /^v=TLSRPTv1(\s|;|$)/i, {
+      tag: 'rua', label: 'rua= report destination',
+      valid: (v) => v.split(',').every((u) => /^(mailto:|https:\/\/)\S+$/i.test(u.trim())),
+    }),
   };
 }
 
@@ -191,7 +236,10 @@ export async function fetchPropagationDetailed(
       return {
         resolver: resolver.name,
         answers: r.answers.map((a) => a.data),
-        ttl: r.answers.length ? Math.min(...r.answers.map((a) => a.ttl)) : null,
+        ttl: (() => {
+          const ttls = r.answers.map((a) => a.ttl).filter((t): t is number => t !== null);
+          return ttls.length ? Math.min(...ttls) : null;
+        })(),
         ms: r.ms ?? null,
       };
     } catch (e: any) {
@@ -283,6 +331,10 @@ export interface DanglingCandidate {
 export interface DnsLabResult {
   domain: string;
   fetchedAt: number;
+  /** Domain does not exist — health/DNSSEC/email verdicts are unknown. */
+  nxdomain: boolean;
+  /** Likely subdomain: health score carries an apex caveat. */
+  isSubdomain: boolean;
   records: Record<string, DohResult>;
   email: EmailDeep;
   wildcard: boolean | null;
@@ -316,14 +368,38 @@ export async function fetchDnsLab(
 
   onStage?.('Checking email DNS, wildcard and host variants…');
   const probeName = `${randomLabel()}.${domain}`;
-  const [email, wildcardProbe, hostCompare, propagation, speed] = await Promise.all([
+  const [email, wildcardProbes, hostCompare, propagation, speed] = await Promise.all([
     fetchEmailDeep(domain, vals('TXT'), signal),
-    dohQuery(probeName, 'A', signal),
+    Promise.all([dohQuery(probeName, 'A', signal), dohQuery(probeName, 'AAAA', signal)]),
     fetchHostCompare(domain, signal),
     fetchPropagationDetailed(domain, 'A', signal),
     fetchSpeedRace(domain, signal),
   ]);
-  const wildcard = wildcardVerdict(wildcardProbe);
+  const wildcard = wildcardVerdictMulti(wildcardProbes);
+  const nxdomain = records.A.status === 'nxdomain' || records.NS.status === 'nxdomain';
+  if (nxdomain) {
+    // A nonexistent domain has no email/DNSSEC posture to grade.
+    email.spf = {
+      status: 'unknown', record: null,
+      detail: 'Domain does not exist (NXDOMAIN) — SPF not applicable.',
+      lookupCount: null, overLimit: false, countUnknown: true, chain: [], loops: [],
+    };
+    email.dmarc = {
+      status: 'unknown', record: null,
+      detail: 'Domain does not exist (NXDOMAIN) — DMARC not applicable.', tags: {},
+    };
+    email.dkim = {
+      foundSelectors: [], testedSelectors: DKIM_SELECTORS,
+      testingSelectors: [], known: false,
+    };
+    const naTag: TagStatusResult = {
+      status: 'unknown', record: null, tags: {},
+      detail: 'Domain does not exist (NXDOMAIN) — not applicable.',
+    };
+    email.bimi = naTag;
+    email.mtaSts = naTag;
+    email.tlsRpt = naTag;
+  }
 
   onStage?.('Checking CNAME targets and reverse DNS…');
   // Dangling candidates: root + www + mail CNAMEs.
@@ -352,22 +428,37 @@ export async function fetchDnsLab(
   const ips = [...(vals('A') || []), ...(vals('AAAA') || [])].slice(0, 8);
   const reverse = await Promise.all(ips.map((ip) => fetchReverse(ip, signal)));
 
-  const dsCount = records.DS.status === 'error' ? null : records.DS.answers.length;
-  const dnskeyCount = records.DNSKEY.status === 'error' ? null : records.DNSKEY.answers.length;
+  const dsCount = nxdomain || records.DS.status === 'error' ? null : records.DS.answers.length;
+  const dnskeyCount = nxdomain || records.DNSKEY.status === 'error' ? null : records.DNSKEY.answers.length;
   const adKnown = [records.A, records.DNSKEY, records.DS].filter((r) => r.status !== 'error');
-  const ad = adKnown.length ? adKnown.some((r) => r.ad) : null;
-  const verdict = dnssecVerdict({ dsCount, dnskeyCount, ad });
+  const ad = nxdomain ? null : adKnown.length ? adKnown.some((r) => r.ad) : null;
+  const verdict = nxdomain ? 'unknown' : dnssecVerdict({ dsCount, dnskeyCount, ad });
   const rrsigCount = Math.max(records.A.rrsigCount, records.DNSKEY.rrsigCount, records.DS.rrsigCount);
 
   const wwwRow = hostCompare[1];
+  const caa = caaRestrictsIssuance(vals('CAA'));
   const health = dnsHealthScore({
+    nxdomain,
+    domain,
     nsCount: vals('NS') === null ? null : (vals('NS') || []).length,
     soaPresent: vals('SOA') === null ? null : (vals('SOA') || []).length > 0,
     ttls: [...records.A.answers, ...records.NS.answers].map((a) => a.ttl),
     ipv6Present: vals('AAAA') === null ? null : (vals('AAAA') || []).length > 0,
     dnssec: verdict,
-    caaPresent: vals('CAA') === null ? null : (vals('CAA') || []).length > 0,
+    caaPresent: nxdomain ? null : caa.restricts,
+    caaDetail: nxdomain
+      ? 'Domain does not exist (NXDOMAIN) — not applicable.'
+      : caa.restricts === null
+        ? 'CAA lookup failed — unknown.'
+        : caa.restricts
+          ? 'CAA restricts who may issue certificates.'
+          : caa.iodefOnly
+            ? 'CAA has only an iodef reporting address — it restricts nothing, any CA may still issue certificates.'
+            : (vals('CAA') || []).length > 0
+              ? 'CAA records present but none restrict issuance (no issue/issuewild) — any CA may issue certificates.'
+              : 'No CAA — any CA may issue certificates.',
     spfStatus: email.spf.status,
+    spfDetail: email.spf.detail,
     dmarcStatus: email.dmarc.status,
     wwwStatus: wwwConsistency({
       rootA: vals('A'), wwwA: wwwRow?.a ?? null, wwwCname: wwwRow?.cname ?? null, domain,
@@ -376,9 +467,10 @@ export async function fetchDnsLab(
   });
 
   return {
-    domain, fetchedAt: Date.now(), records, email, wildcard,
+    domain, fetchedAt: Date.now(), nxdomain, isSubdomain: isLikelySubdomain(domain),
+    records, email, wildcard: nxdomain ? null : wildcard,
     wildcardProbeName: probeName, dangling,
-    dnssec: { verdict, dsCount, dnskeyCount, ad, rrsigCount },
+    dnssec: { verdict, dsCount, dnskeyCount, ad, rrsigCount: nxdomain ? 0 : rrsigCount },
     health, propagation, speed, hostCompare, reverse,
   };
 }

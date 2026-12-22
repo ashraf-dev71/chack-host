@@ -454,7 +454,7 @@ html.dark .bottom-nav { background: rgba(15,23,42,.85); }
 .bottom-nav-item span { max-width: 100%; white-space: nowrap; font-size: 10px; line-height: 1.15; }
 .bottom-nav-item-active {
   color: #fff;
-  background: linear-gradient(135deg, var(--aurora-cyan), var(--aurora-violet));
+  background: linear-gradient(135deg, #0e7490, #6d28d9);
   box-shadow: 0 8px 18px -8px rgba(139,92,246,.7);
 }
 @media (max-width: 1023px) {
@@ -517,4 +517,169 @@ html.dark .border-white\/60, html.dark .border-white\/70 { border-color: rgba(14
   html.dark .bg-white\/70, html.dark .bg-white\/55, html.dark .bg-white\/80,
   html.dark .bg-white\/85, html.dark .bg-white\/90, html.dark header#settings-bar,
   html.dark footer { background-color: #fff !important; }
+}
+
+/* ---- dashboard UI bug-fix pass ---- */
+/* Contrast: slate-400 text/placeholders were ~2.6:1 on white */
+.text-slate-400 { color: #64748b !important; }
+html.dark .text-slate-400 { color: #a8b8cc !important; }
+input::placeholder, textarea::placeholder { color: #64748b !important; opacity: 1; }
+html.dark input::placeholder, html.dark textarea::placeholder { color: #94a3b8 !important; }
+.brand-host { color: #7c3aed; }
+html.dark .brand-host { color: #c4b5fd; }
+.hero-kicker { color: #0e7490; }
+/* White label on primary gradient must clear 4.5:1 at BOTH ends */
+.btn-gradient, .bg-blue-600, .brand-gradient {
+  background-image: linear-gradient(135deg, #0e7490, #6d28d9);
+}
+.aurora-text, .brand-text {
+  background-image: linear-gradient(90deg, #0e7490, #7c3aed, #be185d);
+}
+/* Dark-mode accent text the remap layer missed (error heading was dark-on-dark) */
+html.dark .text-rose-900, html.dark .text-rose-800 { color: #fecdd3 !important; }
+html.dark .text-violet-700, html.dark .text-violet-600 { color: #c4b5fd !important; }
+html.dark .text-indigo-700, html.dark .text-indigo-600 { color: #a5b4fc !important; }
+html.dark .text-cyan-700, html.dark .text-cyan-600 { color: #67e8f9 !important; }
+html.dark .text-teal-700, html.dark .text-teal-600 { color: #5eead4 !important; }
+html.dark .text-emerald-700 { color: #6ee7b7 !important; }
+html.dark .text-amber-700 { color: #fcd34d !important; }
+html.dark .text-orange-700, html.dark .text-orange-600 { color: #fdba74 !important; }
+html.dark .bg-violet-50 { background-color: #2e1065 !important; }
+html.dark .border-violet-200 { border-color: #4c1d95 !important; }
+html.dark .hover\:bg-violet-50:hover { background-color: #2e1065 !important; }
+html.dark .bg-rose-100 { background-color: #881337 !important; }
+
+/* Touch targets >=40px for every pointer type, not only coarse */
+button, [role='tab'] { min-height: 40px; }
+button { min-width: 40px; }
+.leaflet-control-zoom a { width: 40px !important; height: 40px !important; line-height: 40px !important; }
+
+/* Reduced motion: spinners/pulses/hover lifts too */
+@media (prefers-reduced-motion: reduce) {
+  .animate-spin, .animate-pulse, .sidebar-live-dot { animation: none !important; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Bangla hero: matras need more line-height than Latin display type */
+html[lang='bn'] .hero-copy h1 { line-height: 1.45 !important; padding-top: .06em; }
+html[lang='bn'] body { line-height: 1.65; }
+
+/* Skip link: hidden until keyboard focus */
+.skip-link {
+  position: fixed; left: 12px; top: -80px; z-index: 100;
+  padding: 10px 16px; border-radius: 10px; font-weight: 700; font-size: 14px;
+  background: #0e7490; color: #fff; transition: top .15s ease;
+}
+.skip-link:focus-visible { top: 12px; }
+
+/* Bottom nav must never cover the last content; compact on short screens */
+@media (max-width: 1023px) {
+  .content-column { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+}
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 1023px) {
+  .bottom-nav { padding: 4px; bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .bottom-nav-item { padding: 3px 2px; min-height: 44px; }
+  .bottom-nav-item svg { width: 17px; height: 17px; }
+  .bottom-nav-item span { font-size: 9px; }
+  .content-column { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .hero-copy h1 { font-size: 1.25rem !important; }
+}
+/* Very narrow / 150% zoom-equivalent: nav labels must not touch */
+@media (max-width: 340px) {
+  .bottom-nav { left: 4px; right: 4px; padding: 4px; gap: 0; }
+  .bottom-nav-item { padding-inline: 0; }
+  .bottom-nav-item span { font-size: 9px; letter-spacing: -.02em; }
+}
+/* Small phones: hero compact enough that search + Lab entry clear the fold */
+@media (max-width: 480px) {
+  .hero { padding-top: 1.1rem !important; padding-bottom: 1.1rem !important; }
+  .hero-copy { margin-bottom: 1rem !important; }
+  .hero-copy h1 { font-size: 1.7rem !important; }
+  .hero-copy p { margin-top: .5rem !important; }
+}
+
+/* Map: attribution + overlay badge stay inside the card */
+.leaflet-control-attribution {
+  max-width: calc(100% - 8px); white-space: normal; text-align: right;
+  font-size: 10px; line-height: 1.35; overflow-wrap: anywhere;
+}
+.map-overlay-badge { max-width: calc(100% - 1.5rem); }
+@media (min-width: 640px) { .map-overlay-badge { max-width: 62%; } }
+
+/* Text scaling 150/200%: topbar + search row wrap instead of clipping */
+#settings-bar > div { flex-wrap: wrap; }
+.search-shell { flex-wrap: wrap; }
+.search-shell .search-input-wrap { flex: 1 1 11rem; }
+@media print {
+  .skip-link { display: none !important; }
+  .btn-gradient, .bg-blue-600 { background-image: none !important; }
+}
+
+/* ---- polish (cool improvise, design unchanged) ---- */
+/* Search focus glow */
+.search-shell { transition: box-shadow .25s ease, border-color .25s ease; }
+.search-shell:focus-within {
+  border-color: rgba(139,92,246,.65) !important;
+  box-shadow: 0 0 0 4px rgba(139,92,246,.16), 0 18px 40px -18px rgba(124,58,237,.45);
+}
+/* Button press micro-animation */
+button { transition: transform .12s ease, background-color .2s ease, color .2s ease, border-color .2s ease, box-shadow .2s ease; }
+button:active:not(:disabled) { transform: scale(.97); }
+/* Skeleton shimmer instead of flat pulse blocks */
+@keyframes shimmer-slide { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.animate-pulse .bg-white, .animate-pulse.bg-white {
+  background-image: linear-gradient(100deg, rgba(148,163,184,.10) 40%, rgba(139,92,246,.16) 50%, rgba(148,163,184,.10) 60%);
+  background-size: 200% 100%;
+  animation: shimmer-slide 1.6s linear infinite;
+}
+html.dark .animate-pulse .bg-white, html.dark .animate-pulse.bg-white {
+  background-image: linear-gradient(100deg, rgba(148,163,184,.08) 40%, rgba(167,139,250,.18) 50%, rgba(148,163,184,.08) 60%);
+}
+/* DNS tab underline slide */
+.dns-tabs > button { position: relative; }
+.dns-tabs > button::after {
+  content: ''; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px;
+  border-radius: 999px; background: linear-gradient(90deg, #0e7490, #7c3aed);
+  transform: scaleX(0); transform-origin: left; transition: transform .25s ease;
+}
+.dns-tabs > button[aria-selected='true']::after { transform: scaleX(1); }
+/* Copy-success tick pop */
+@keyframes tick-pop { 0% { transform: scale(.4); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.text-emerald-600 > svg, svg.text-emerald-600 { animation: tick-pop .3s ease; }
+/* Score ring smooth sweep */
+.score-ring { transition: background .7s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse .bg-white, .animate-pulse.bg-white,
+  svg.text-emerald-600 { animation: none !important; }
+  button:active:not(:disabled) { transform: none; }
+  .dns-tabs > button::after { transition: none; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .live-version-pill { display: none !important; }
+}
+
+/* ---- residual fix pass (TEAM-02/03/04/07/12) ---- */
+/* Dark bottom-nav inactive labels: slate-500 on navy was 3.63:1 */
+html.dark .bottom-nav-item:not(.bottom-nav-item-active) { color: #94a3b8; }
+/* Dark map-placeholder note: slate-400 on slate-700 was 4.04:1 */
+html.dark .map-placeholder-note { color: #cbd5e1 !important; }
+/* Map popup must fit 320px incl. zoom column; badge must not cover attribution */
+.leaflet-popup { max-width: calc(100vw - 88px); box-sizing: border-box; }
+.leaflet-popup-content-wrapper { box-sizing: border-box; max-width: 100%; }
+.leaflet-popup-content { max-width: calc(100vw - 148px); box-sizing: border-box; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .map-overlay-wrap { bottom: 2.4rem !important; max-width: calc(100% - 1.5rem); }
+  .leaflet-control-attribution { max-width: calc(100% - 4px); }
+}
+@media print {
+  /* Cards keep whole where they fit; empty tool shells carry .no-print */
+  .bento-item, .bento-item > section, .bento-item > div { break-inside: avoid; }
+  /* Link chips print as plain text + URL, not dead chips */
+  a.print-link {
+    display: inline !important; background: none !important; border: none !important;
+    box-shadow: none !important; color: #0f172a !important; padding: 0 !important;
+    min-height: 0 !important; font-size: 11px !important;
+  }
+  a.print-link::after { content: " (" attr(href) ")"; font-family: monospace; font-size: 10px; overflow-wrap: anywhere; }
+  a.print-link svg { display: none !important; }
 }

@@ -3,9 +3,8 @@ import {
   LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
   FlaskConical,
 } from 'lucide-react';
-import { t, type Lang } from '../i18n';
+import { pick, t, type Lang } from '../i18n';
 import { Logo } from './Logo';
-import { APP_VERSION_LABEL } from '../version';
 
 export const NAV_TARGETS = [
   'dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'settings-bar',
@@ -26,9 +25,9 @@ export function Sidebar({ lang, route = 'dashboard', onOpenDnsLab, onOpenSection
 
   const items = [
     { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard'), short: lang === 'bn' ? 'হোম' : 'Home' },
-    { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup'), short: 'IP' },
+    { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup'), short: lang === 'bn' ? 'খোঁজ' : 'IP' },
     { id: 'dns', Icon: Network, label: t(lang, 'navDns'), short: 'DNS' },
-    { id: 'dns-lab', Icon: FlaskConical, label: t(lang, 'navDnsLab'), short: 'Lab' },
+    { id: 'dns-lab', Icon: FlaskConical, label: t(lang, 'navDnsLab'), short: lang === 'bn' ? 'ল্যাব' : 'Lab' },
     { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois'), short: 'SSL' },
     { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare'), short: lang === 'bn' ? 'তুলনা' : 'Compare' },
     { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk'), short: lang === 'bn' ? 'বাল্ক' : 'Bulk' },
@@ -70,12 +69,12 @@ export function Sidebar({ lang, route = 'dashboard', onOpenDnsLab, onOpenSection
 
   return (
     <>
-      <aside className="sidebar no-print" aria-label={t(lang, 'navDashboard')}>
+      <aside className="sidebar no-print">
         <div className="sidebar-brand">
           <Logo className="h-9 w-9" />
           <span className="sidebar-brand-name">Check<span className="brand-host">Host</span></span>
         </div>
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label={pick(lang, 'Primary', 'প্রধান নেভিগেশন')}>
           {items.map(({ id, Icon, label }) => (
             <button
               key={id}
@@ -92,11 +91,11 @@ export function Sidebar({ lang, route = 'dashboard', onOpenDnsLab, onOpenSection
         </nav>
         <div className="sidebar-foot">
           <span className="sidebar-live-dot" aria-hidden="true" />
-          <span className="sidebar-item-label">LIVE · {APP_VERSION_LABEL}</span>
+          <span className="sidebar-item-label">{pick(lang, 'LIVE', 'লাইভ')}</span>
         </div>
       </aside>
 
-      <nav className="bottom-nav no-print" aria-label={t(lang, 'navDashboard')}>
+      <nav className="bottom-nav no-print" aria-label={pick(lang, 'Mobile', 'মোবাইল নেভিগেশন')}>
         {items.filter((i) => ['dashboard', 'ip-lookup', 'dns-lab', 'ssl-whois', 'compare', 'bulk'].includes(i.id)).map(({ id, Icon, label, short }) => (
           <button
             key={id}

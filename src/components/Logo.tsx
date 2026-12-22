@@ -4,7 +4,7 @@ import { useId } from 'react';
 export function Logo({ className = 'h-9 w-9' }: { className?: string }) {
   const gid = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
-    <svg viewBox="0 0 64 64" className={`${className} shrink-0`} role="img" aria-label="CheckHost logo">
+    <svg viewBox="0 0 64 64" className={`${className} shrink-0`} role="img" aria-label="CheckHost">
       <defs>
         <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#06b6d4" />

@@ -1,8 +1,11 @@
-import { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData } from '../types';
-import { fetchDnsSecurity, fetchWithTimeout, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService';
-import { isValidIpv6, parseUserAgent, sanitizeInput } from './proLogic';
+import type { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData } from '../types.ts';
+import { fetchDnsSecurity, fetchWithTimeout, parseCaaRecord, parseSoaRecord, parseSrvRecord } from './proService.ts';
+import {
+  classifyIpAddress, isNullMx, isValidIpv6, LookupError,
+  nonPublicIpMessage, parseUserAgent, sanitizeInput,
+} from './proLogic.ts';
 
-export { sanitizeInput, isValidIpv6 } from './proLogic';
+export { sanitizeInput, isValidIpv6 } from './proLogic.ts';
 
 // Common Cloudflare datacenter (colo) IATA airport codes mapped to city/country
 const CLOUDFLARE_COLO_MAP: Record<string, string> = {
@@ -52,9 +55,21 @@ const CLOUDFLARE_COLO_MAP: Record<string, string> = {
 
 const asString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined;
-const asNumberInRange = (value: unknown, min: number, max: number): number => {
+const asNumberInRange = (value: unknown, min: number, max: number): number | null => {
+  if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
-  return Number.isFinite(n) && n >= min && n <= max ? n : 0;
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+};
+/** Coordinates are a pair: one missing/invalid half means both unknown —
+ *  never a fabricated 0,0 pin in the Gulf of Guinea. */
+const asCoordinates = (lat: unknown, lng: unknown): { latitude: number | null; longitude: number | null } => {
+  const latitude = asNumberInRange(lat, -90, 90);
+  const longitude = asNumberInRange(lng, -180, 180);
+  // Exact 0,0 is the classic provider "unknown" sentinel (Gulf of Guinea),
+  // not a pinpoint — treat the pair as unknown.
+  return latitude === null || longitude === null || (latitude === 0 && longitude === 0)
+    ? { latitude: null, longitude: null }
+    : { latitude, longitude };
 };
 const isIpv4 = (value: string) =>
   /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(value);
@@ -70,21 +85,20 @@ export async function fetchCloudflareTrace(): Promise<CloudflareTrace | null> {
     'https://cloudflare.com/cdn-cgi/trace',
     'https://one.one.one.one/cdn-cgi/trace',
   ];
-
-  for (const url of endpoints) {
-    try {
-      const res = await fetchWithTimeout(url, 4000, { cache: 'no-store' });
-      if (res.ok) {
-        const text = await res.text();
-        const trace = parseCloudflareTraceText(text);
-        // A garbage 200 (captive portal / proxy page) must not stop fallback.
-        if (trace.ip && (trace.colo || trace.fl || trace.h)) return trace;
-      }
-    } catch {
-      // try next endpoint
-    }
+  // Improvement: race endpoints in parallel instead of 4s+4s+4s sequential.
+  const attempts = endpoints.map(async (url): Promise<CloudflareTrace> => {
+    const res = await fetchWithTimeout(url, 4000, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const trace = parseCloudflareTraceText(await res.text());
+    // A garbage 200 (captive portal / proxy page) must not win the race.
+    if (!trace.ip || !(trace.colo || trace.fl || trace.h)) throw new Error('garbage trace');
+    return trace;
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function parseCloudflareTraceText(text: string): CloudflareTrace {
@@ -111,6 +125,7 @@ function parseCloudflareTraceText(text: string): CloudflareTrace {
     http: result['http'],
     loc: result['loc'],
     tls: result['tls'],
+    tlsVersion: result['tls'],
     sni: result['sni'],
     warp: result['warp'],
     gateway: result['gateway'],
@@ -128,68 +143,57 @@ function parseCloudflareTraceText(text: string): CloudflareTrace {
  * Resolve domain name to IP addresses using public DNS-over-HTTPS (Google & Cloudflare)
  */
 export async function resolveDomainToIP(domain: string): Promise<{ primaryIP: string; allIPs: string[] }> {
-  // Provider 1: Google DNS over HTTPS
-  try {
-    const res = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=A`, 4500);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.Status === 3) {
-        throw new Error(`Domain "${domain}" does not exist (NXDOMAIN). Please check the spelling.`);
-      }
-
-      if (data.Answer && Array.isArray(data.Answer)) {
-        // type 1 = A record (IPv4)
-        const aRecords = data.Answer.filter((ans: any) => ans?.type === 1 && isIpv4(String(ans?.data || ''))).map((ans: any) => String(ans.data));
-        if (aRecords.length > 0) {
-          return { primaryIP: aRecords[0], allIPs: aRecords };
-        }
-      }
-
-      // If no A record, check for AAAA (IPv6)
-      const resV6 = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=AAAA`, 4500);
-      if (resV6.ok) {
-        const dataV6 = await resV6.json();
-        if (dataV6.Answer && Array.isArray(dataV6.Answer)) {
-          const aaaaRecords = dataV6.Answer.filter((ans: any) => ans?.type === 28 && isValidIpv6(String(ans?.data || '').toLowerCase())).map((ans: any) => String(ans.data));
-          if (aaaaRecords.length > 0) {
-            return { primaryIP: aaaaRecords[0], allIPs: aaaaRecords };
-          }
-        }
-      }
-    }
-  } catch (err: any) {
-    if (err.message && err.message.includes('NXDOMAIN')) {
-      throw err;
-    }
-  }
-
-  // Provider 2: Cloudflare DNS over HTTPS
-  try {
-    const res = await fetchWithTimeout(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=A`, 4500, {
+  const providers: { name: string; url: (type: string) => string; headers?: Record<string, string> }[] = [
+    { name: 'Google', url: (t) => `https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${t}` },
+    {
+      name: 'Cloudflare',
+      url: (t) => `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${t}`,
       headers: { accept: 'application/dns-json' },
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (data.Status === 3) {
-        throw new Error(`Domain "${domain}" does not exist. Please verify the domain name.`);
-      }
-
-      if (data.Answer && Array.isArray(data.Answer)) {
-        const aRecords = data.Answer.filter((ans: any) => ans?.type === 1 && isIpv4(String(ans?.data || ''))).map((ans: any) => String(ans.data));
-        if (aRecords.length > 0) {
-          return { primaryIP: aRecords[0], allIPs: aRecords };
+    },
+  ];
+  let anyResponded = false;
+  for (const provider of providers) {
+    // A + AAAA in parallel (was sequential; Cloudflare fallback also had
+    // no AAAA at all, so IPv6-only domains failed when Google was down).
+    const query = async (type: 'A' | 'AAAA'): Promise<{ ips: string[]; nxdomain: boolean; responded: boolean }> => {
+      try {
+        const res = await fetchWithTimeout(provider.url(type), 4500,
+          provider.headers ? { headers: provider.headers } : undefined);
+        if (!res.ok) return { ips: [], nxdomain: false, responded: false };
+        const data = await res.json();
+        if (data?.Status === 3) return { ips: [], nxdomain: true, responded: true };
+        if (typeof data?.Status !== 'number' || data.Status !== 0) {
+          return { ips: [], nxdomain: false, responded: false };
         }
+        const code = type === 'A' ? 1 : 28;
+        const ips = (Array.isArray(data.Answer) ? data.Answer : [])
+          .filter((ans: any) => ans?.type === code && typeof ans?.data === 'string')
+          .map((ans: any) => String(ans.data))
+          .filter((ip: string) => type === 'A' ? isIpv4(ip) : isValidIpv6(ip));
+        return { ips, nxdomain: false, responded: true };
+      } catch {
+        return { ips: [], nxdomain: false, responded: false };
       }
+    };
+    const [a, aaaa] = await Promise.all([query('A'), query('AAAA')]);
+    if (a.nxdomain || aaaa.nxdomain) {
+      throw new LookupError('nxdomain',
+        `Domain "${domain}" does not exist (NXDOMAIN). Please check the spelling.`);
     }
-  } catch (err: any) {
-    if (err.message && err.message.includes('does not exist')) {
-      throw err;
-    }
+    if (a.responded || aaaa.responded) anyResponded = true;
+    const allIPs = a.ips.length ? a.ips : aaaa.ips;
+    if (allIPs.length) return { primaryIP: allIPs[0], allIPs };
+    // This provider answered but has no address records — still try the
+    // other provider before declaring NODATA.
   }
-
-  throw new Error(`Unable to resolve domain "${domain}". Please verify the domain name and try again.`);
+  if (anyResponded) {
+    throw new LookupError('no-address-records',
+      `Domain "${domain}" exists but has no A or AAAA address records, so there is no IP to look up.`);
+  }
+  // Nobody answered: the domain may be perfectly fine — say so honestly
+  // instead of "verify the domain name".
+  throw new LookupError('resolvers-unreachable',
+    `Could not reach DNS resolvers to look up "${domain}". The domain may be fine — check your connection and retry.`);
 }
 
 /**
@@ -210,18 +214,28 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
     caa: [],
   };
 
+  // A failed type is UNKNOWN, never "0 records": track it so SPF/CAA
+  // verdicts and the email score cannot penalise a failed lookup.
+  const unknownTypes: string[] = [];
+  let nxdomain = false;
   const results = await Promise.allSettled(
     types.map(async (t) => {
       const res = await fetchWithTimeout(`https://dns.google/resolve?name=${encodeURIComponent(domain)}&type=${t}`, 4000);
-      if (!res.ok) return { type: t, answers: [] };
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      return { type: t, answers: Array.isArray(data.Answer) ? data.Answer : [] };
+      if (data?.Status === 3) return { type: t, answers: [], nxdomain: true };
+      if (typeof data?.Status !== 'number' || data.Status !== 0) {
+        throw new Error(`DNS status ${data?.Status}`);
+      }
+      return { type: t, answers: Array.isArray(data.Answer) ? data.Answer : [], nxdomain: false };
     })
   );
 
-  results.forEach((r) => {
+  results.forEach((r, i) => {
+    if (r.status === 'rejected') unknownTypes.push(types[i]);
     if (r.status === 'fulfilled') {
       const { type, answers } = r.value;
+      if (r.value.nxdomain) nxdomain = true;
       if (type === 'A') dns.a = answers.filter((a: any) => a?.type === 1 && typeof a?.data === 'string').map((a: any) => a.data);
       if (type === 'AAAA') dns.aaaa = answers.filter((a: any) => a?.type === 28 && typeof a?.data === 'string').map((a: any) => a.data);
       if (type === 'MX') {
@@ -244,10 +258,18 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
     }
   });
 
+  dns.unknownTypes = unknownTypes;
+  dns.nxdomain = nxdomain;
+  dns.nullMx = isNullMx(dns.mx);
+
   // Email / issuance security summary (SPF, DMARC, DKIM common selectors, CAA).
-  // Never block the DNS card on it: failures leave `security` undefined.
+  // Failed TXT/CAA lookups pass null so SPF/CAA report unknown, not missing.
   try {
-    dns.security = await fetchDnsSecurity(domain, dns.txt, (dns.caa || []).map((c) => c.raw));
+    dns.security = await fetchDnsSecurity(
+      domain,
+      unknownTypes.includes('TXT') ? null : dns.txt,
+      unknownTypes.includes('CAA') ? null : (dns.caa || []).map((c) => c.raw),
+    );
   } catch {
     // ignore
   }
@@ -258,14 +280,26 @@ export async function fetchDomainDNSData(domain: string): Promise<DomainDNSData>
 /**
  * Live host HTTP / HTTPS connectivity probe and round-trip ping latency
  */
-export async function probeHostHttp(domain: string): Promise<{ online: boolean; latencyMs: number; protocol: string }> {
+export async function probeHostHttp(domain: string): Promise<{
+  online: boolean;
+  state: 'responded' | 'unreachable' | 'unknown';
+  latencyMs: number;
+  protocol: string;
+}> {
+  // A no-cors probe only proves "something answered" — the HTTP status is
+  // invisible (404/500/captive portal all resolve). `state:'responded'`
+  // is the honest verdict; `online` is kept for compatibility and must be
+  // labelled "responded", not plain "Online".
   const start = performance.now();
   try {
     await fetchWithTimeout(`https://${domain}/favicon.ico`, 3500, {
       mode: 'no-cors',
       cache: 'no-store',
     });
-    return { online: true, latencyMs: Math.max(2, Math.round(performance.now() - start)), protocol: 'HTTPS' };
+    return {
+      online: true, state: 'responded',
+      latencyMs: Math.round(performance.now() - start), protocol: 'HTTPS',
+    };
   } catch {
     // An http:// fallback from an https page is blocked as mixed content, so
     // only try it when this page itself is served over http.
@@ -273,10 +307,15 @@ export async function probeHostHttp(domain: string): Promise<{ online: boolean; 
       const start2 = performance.now();
       try {
         await fetchWithTimeout(`http://${domain}/`, 3000, { mode: 'no-cors', cache: 'no-store' });
-        return { online: true, latencyMs: Math.max(2, Math.round(performance.now() - start2)), protocol: 'HTTP' };
+        return {
+          online: true, state: 'responded',
+          latencyMs: Math.round(performance.now() - start2), protocol: 'HTTP',
+        };
       } catch { /* fall through */ }
     }
-    return { online: false, latencyMs: 0, protocol: 'Unreachable' };
+    // No answer could mean down, bad TLS, or blocked — unknown, and the
+    // latency is not a measured 0ms.
+    return { online: false, state: 'unknown', latencyMs: 0, protocol: 'Unreachable' };
   }
 }
 
@@ -337,16 +376,140 @@ function expandIpv6(ip: string): string | null {
  * with graceful fallback to freeipapi.com.
  * Automatically resolves domain names to IP addresses first and fetches full DNS records!
  */
+type GeoPartial = Omit<IPDetails, 'queriedDomain' | 'resolvedIPs' | 'dnsData' | 'hostname'> & {
+  hostname?: string;
+};
+
+async function tryIpwho(targetIP: string): Promise<GeoPartial | null> {
+  const url = targetIP ? `https://ipwho.is/${encodeURIComponent(targetIP)}` : 'https://ipwho.is/';
+  const res = await fetchWithTimeout(url, 6000);
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data || typeof data !== 'object') return null;
+  if (data.success === false) {
+    // Provider explicitly refused (e.g. "Reserved range") — surface that
+    // diagnosis instead of discarding it into a generic network error.
+    const message = asString(data.message) || '';
+    if (/reserved|private|invalid/i.test(message) && targetIP) {
+      throw new LookupError('non-public-ip',
+        `${nonPublicIpMessage(targetIP)} (Provider: ${message}.)`);
+    }
+    return null;
+  }
+  if (!isIpAddress(data.ip)) return null;
+  const ip = data.ip.trim();
+  if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) return null;
+  const currencyCode = asString(data.currency?.code);
+  return {
+    ip,
+    type: ip.includes(':') ? 'IPv6' : 'IPv4',
+    city: asString(data.city) || 'Unknown',
+    region: asString(data.region) || 'Unknown',
+    regionCode: asString(data.region_code),
+    country: asString(data.country) || 'Unknown',
+    countryCode: asString(data.country_code) || '',
+    countryFlag: asString(data.flag?.emoji) || getFlagEmoji(asString(data.country_code)),
+    countryFlagSvg: asString(data.flag?.img),
+    continent: asString(data.continent) || 'Unknown',
+    continentCode: asString(data.continent_code),
+    postal: asString(data.postal),
+    ...asCoordinates(data.latitude, data.longitude),
+    timezone: {
+      id: asString(data.timezone?.id) || 'Unknown',
+      abbr: asString(data.timezone?.abbr),
+      offset: typeof data.timezone?.offset === 'number' || typeof data.timezone?.offset === 'string' ? data.timezone.offset : undefined,
+      utc: asString(data.timezone?.utc),
+      currentTime: asString(data.timezone?.current_time),
+    },
+    callingCode: asString(data.calling_code),
+    capital: asString(data.capital),
+    currency: currencyCode ? {
+      code: currencyCode,
+      name: asString(data.currency?.name) || '',
+      symbol: asString(data.currency?.symbol) || '',
+    } : undefined,
+    connection: {
+      asn: typeof data.connection?.asn === 'number' || typeof data.connection?.asn === 'string' ? data.connection.asn : undefined,
+      org: asString(data.connection?.org),
+      isp: asString(data.connection?.isp),
+      domain: asString(data.connection?.domain),
+    },
+    security: {
+      isProxy: typeof data.security?.proxy === 'boolean' ? data.security.proxy : undefined,
+      isVpn: typeof data.security?.vpn === 'boolean' ? data.security.vpn : undefined,
+      isTor: typeof data.security?.tor === 'boolean' ? data.security.tor : undefined,
+      isHosting: typeof data.security?.hosting === 'boolean' ? data.security.hosting : undefined,
+    },
+    source: 'ipwho.is',
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+async function tryFreeIpapi(targetIP: string): Promise<GeoPartial | null> {
+  const url = targetIP
+    ? `https://freeipapi.com/api/json/${encodeURIComponent(targetIP)}`
+    : 'https://freeipapi.com/api/json';
+  const res = await fetchWithTimeout(url, 6000);
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data || typeof data !== 'object' || !isIpAddress(data.ipAddress)) return null;
+  const ip = data.ipAddress.trim();
+  // Never present the visitor's own IP as the searched target.
+  if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) return null;
+  return {
+    ip,
+    type: ip.includes(':') ? 'IPv6' : 'IPv4',
+    city: asString(data.cityName) || 'Unknown',
+    region: asString(data.regionName) || 'Unknown',
+    country: asString(data.countryName) || 'Unknown',
+    countryCode: asString(data.countryCode) || '',
+    countryFlag: getFlagEmoji(asString(data.countryCode)),
+    continent: asString(data.continent) || 'Unknown',
+    postal: asString(data.zipCode),
+    ...asCoordinates(data.latitude, data.longitude),
+    timezone: { id: asString(data.timeZone) || 'Unknown' },
+    // No invented ISP ("Standard ISP" was fabricated) — unknown stays empty.
+    connection: {},
+    source: 'freeipapi.com',
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+async function tryIpifyOwnIp(): Promise<GeoPartial | null> {
+  // ONLY for the visitor's own IP. Using it for a searched target would
+  // silently show the visitor's IP as the result. Geo is honestly
+  // Unknown — no invented "Global, Worldwide" / 20,0 map pin.
+  const res = await fetchWithTimeout('https://api64.ipify.org?format=json', 5000);
+  if (!res.ok) return null;
+  const data = await res.json();
+  if (!data || typeof data !== 'object' || !isIpAddress(data.ip)) return null;
+  const ip = data.ip.trim();
+  return {
+    ip,
+    type: ip.includes(':') ? 'IPv6' : 'IPv4',
+    city: 'Unknown',
+    region: 'Unknown',
+    country: 'Unknown',
+    countryCode: '',
+    continent: 'Unknown',
+    latitude: null,
+    longitude: null,
+    timezone: { id: 'Unknown' },
+    connection: {},
+    source: 'api.ipify.org (IP only — geolocation unavailable)',
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
 export async function fetchIPDetails(query?: string): Promise<IPDetails> {
   let targetIP = '';
   let queriedDomain: string | undefined = undefined;
   let resolvedIPs: string[] | undefined = undefined;
   let dnsDataPromise: Promise<DomainDNSData> | null = null;
-  let httpProbePromise: Promise<{ online: boolean; latencyMs: number; protocol: string }> | null = null;
+  let httpProbePromise: ReturnType<typeof probeHostHttp> | null = null;
 
   if (query && query.trim()) {
     const { clean, isIP, isDomain } = sanitizeInput(query);
-
     if (isDomain) {
       queriedDomain = clean;
       // Resolve first: on NXDOMAIN there is no orphaned DNS/probe work and
@@ -360,231 +523,136 @@ export async function fetchIPDetails(query?: string): Promise<IPDetails> {
       httpProbePromise.catch(() => {});
     } else if (isIP) {
       targetIP = clean;
+      if (classifyIpAddress(clean) !== 'public') {
+        throw new LookupError('non-public-ip', nonPublicIpMessage(clean));
+      }
     } else {
-      throw new Error(`"${query.trim()}" is not a valid IP address or domain name.`);
+      const shown = query.trim().length > 80 ? `${query.trim().slice(0, 80)}…` : query.trim();
+      throw new LookupError('invalid-input',
+        `"${shown}" is not a valid IP address or domain name.`);
     }
   }
 
-  // Await DNS data if domain
-  const [dnsDataResult, httpProbeResult] = await Promise.allSettled([
+  // Improvement: geo providers, DNS data, HTTP probe and reverse DNS all
+  // run in parallel (was DNS awaited fully before geo even started).
+  const reversePromise = !queriedDomain && targetIP
+    ? resolveReverseDNS(targetIP).catch(() => undefined)
+    : Promise.resolve(undefined);
+  const geoPromise = (async (): Promise<GeoPartial> => {
+    for (const attempt of [
+      () => tryIpwho(targetIP),
+      () => tryFreeIpapi(targetIP),
+      ...(!targetIP ? [() => tryIpifyOwnIp()] : []),
+    ]) {
+      try {
+        const geo = await attempt();
+        if (geo) return geo;
+      } catch (e) {
+        if (e instanceof LookupError) throw e; // honest diagnosis, no fallthrough
+        // transient provider failure: try the next provider
+      }
+    }
+    throw new LookupError('providers-unreachable',
+      'Unable to retrieve IP details — geolocation providers are unreachable right now. Please check your connection and retry.');
+  })();
+
+  const settled = await Promise.allSettled([
+    geoPromise,
     dnsDataPromise ?? Promise.resolve(null),
     httpProbePromise ?? Promise.resolve(null),
+    reversePromise,
   ]);
-
-  const dnsData = dnsDataResult.status === 'fulfilled' && dnsDataResult.value ? dnsDataResult.value : undefined;
-  if (dnsData && httpProbeResult.status === 'fulfilled' && httpProbeResult.value) {
-    dnsData.httpStatus = httpProbeResult.value;
+  const dnsDataResult = settled[1].status === 'fulfilled' ? settled[1].value : null;
+  const httpProbeResult = settled[2].status === 'fulfilled' ? settled[2].value : null;
+  const reverseHostname = settled[3].status === 'fulfilled' ? settled[3].value : undefined;
+  let geo: GeoPartial;
+  if (settled[0].status === 'fulfilled') {
+    geo = settled[0].value;
+  } else {
+    const geoError = settled[0].reason;
+    // Geo isolation: a geolocation outage must not discard good DNS/domain
+    // data. Return honest partial details (geo Unknown, geoKnown:false).
+    // Only for a resolved domain, and only on provider-unreachable —
+    // honest diagnoses (reserved/private) still surface as errors.
+    const canPartial = Boolean(queriedDomain && targetIP && dnsDataResult) &&
+      geoError instanceof LookupError && geoError.code === 'providers-unreachable';
+    if (!canPartial) throw geoError;
+    geo = {
+      ip: targetIP,
+      type: targetIP.includes(':') ? 'IPv6' : 'IPv4',
+      city: 'Unknown', region: 'Unknown', country: 'Unknown', countryCode: '',
+      continent: 'Unknown', latitude: null, longitude: null,
+      timezone: { id: 'Unknown' }, connection: {}, security: {},
+      source: 'DNS only — geolocation providers unreachable',
+      fetchedAt: new Date().toISOString(),
+      geoKnown: false,
+      geoError: 'Geolocation providers are unreachable — location, ISP and security are unknown. DNS/domain data below is real.',
+    } as GeoPartial;
   }
 
-  // If IP lookup (not domain), perform reverse DNS check
-  let reverseHostname: string | undefined = undefined;
-  if (!queriedDomain && targetIP) {
-    reverseHostname = (await resolveReverseDNS(targetIP)) || undefined;
-  }
+  const dnsData = dnsDataResult ?? undefined;
+  if (dnsData && httpProbeResult) dnsData.httpStatus = httpProbeResult;
 
-  // Try ipwho.is first. Any failure (timeout/abort/network/malformed or an
-  // explicit provider error) falls through to the next provider; browser
-  // abort/network messages differ too much to pattern-match safely.
-  try {
-    const url = targetIP ? `https://ipwho.is/${encodeURIComponent(targetIP)}` : 'https://ipwho.is/';
-    const res = await fetchWithTimeout(url, 6000);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && typeof data === 'object' && data.success !== false && isIpAddress(data.ip)) {
-        const ip = data.ip.trim();
-        if (!targetIP || ip.toLowerCase() === targetIP.toLowerCase()) {
-          return {
-            ip,
-            type: ip.includes(':') ? 'IPv6' : 'IPv4',
-            hostname: queriedDomain || reverseHostname || asString(data.connection?.domain),
-            queriedDomain,
-            resolvedIPs,
-            dnsData,
-            city: asString(data.city) || 'Unknown',
-            region: asString(data.region) || 'Unknown',
-            regionCode: asString(data.region_code),
-            country: asString(data.country) || 'Unknown',
-            countryCode: asString(data.country_code) || '',
-            countryFlag: asString(data.flag?.emoji) || getFlagEmoji(asString(data.country_code)),
-            countryFlagSvg: asString(data.flag?.img),
-            continent: asString(data.continent) || 'Unknown',
-            continentCode: asString(data.continent_code),
-            postal: asString(data.postal),
-            latitude: asNumberInRange(data.latitude, -90, 90),
-            longitude: asNumberInRange(data.longitude, -180, 180),
-            timezone: {
-              id: asString(data.timezone?.id) || 'UTC',
-              abbr: asString(data.timezone?.abbr),
-              offset: typeof data.timezone?.offset === 'number' || typeof data.timezone?.offset === 'string' ? data.timezone.offset : undefined,
-              utc: asString(data.timezone?.utc),
-              currentTime: asString(data.timezone?.current_time),
-            },
-            callingCode: asString(data.calling_code),
-            capital: asString(data.capital),
-            currency: data.currency && typeof data.currency === 'object' ? {
-              code: asString(data.currency.code) || '',
-              name: asString(data.currency.name) || '',
-              symbol: asString(data.currency.symbol) || '',
-            } : undefined,
-            connection: {
-              asn: typeof data.connection?.asn === 'number' || typeof data.connection?.asn === 'string' ? data.connection.asn : undefined,
-              org: asString(data.connection?.org),
-              isp: asString(data.connection?.isp),
-              domain: queriedDomain || asString(data.connection?.domain),
-            },
-            security: {
-              isProxy: typeof data.security?.proxy === 'boolean' ? data.security.proxy : undefined,
-              isVpn: typeof data.security?.vpn === 'boolean' ? data.security.vpn : undefined,
-              isTor: typeof data.security?.tor === 'boolean' ? data.security.tor : undefined,
-              isHosting: typeof data.security?.hosting === 'boolean' ? data.security.hosting : undefined,
-            },
-            source: queriedDomain ? `DNS + ipwho.is` : 'ipwho.is',
-            fetchedAt: new Date().toISOString(),
-          };
-        }
-      }
-    }
-  } catch {
-    // fall through to freeipapi
-  }
-
-  // Fallback 1: freeipapi.com
-  try {
-    const url = targetIP
-      ? `https://freeipapi.com/api/json/${encodeURIComponent(targetIP)}`
-      : 'https://freeipapi.com/api/json';
-    const res = await fetchWithTimeout(url, 6000);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (!data || typeof data !== 'object' || !isIpAddress(data.ipAddress)) {
-        throw new Error('malformed fallback response');
-      }
-      const ip = data.ipAddress.trim();
-      // Never present the visitor's own IP as the searched target.
-      if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) {
-        throw new Error('fallback returned a different IP');
-      }
-      return {
-        ip,
-        type: ip.includes(':') ? 'IPv6' : 'IPv4',
-        hostname: queriedDomain || reverseHostname,
-        queriedDomain,
-        resolvedIPs,
-        dnsData,
-        city: asString(data.cityName) || 'Unknown',
-        region: asString(data.regionName) || 'Unknown',
-        country: asString(data.countryName) || 'Unknown',
-        countryCode: asString(data.countryCode) || '',
-        countryFlag: getFlagEmoji(asString(data.countryCode)),
-        continent: asString(data.continent) || 'Unknown',
-        postal: asString(data.zipCode),
-        latitude: asNumberInRange(data.latitude, -90, 90),
-        longitude: asNumberInRange(data.longitude, -180, 180),
-        timezone: {
-          id: asString(data.timeZone) || 'UTC',
-        },
-        connection: {
-          isp: 'Standard ISP',
-          domain: queriedDomain,
-        },
-        source: queriedDomain ? `DNS + freeipapi` : 'freeipapi.com',
-        fetchedAt: new Date().toISOString(),
-      };
-    }
-  } catch {
-    // Continue to fallback 2
-  }
-
-  // Fallback 2: api.ipify.org — ONLY for the visitor's own IP. Using it for a
-  // searched target would silently show the visitor's IP as the result.
-  if (!targetIP) try {
-    const res = await fetchWithTimeout('https://api64.ipify.org?format=json', 5000);
-    if (res.ok) {
-      const data = await res.json();
-      if (!data || typeof data !== 'object' || !isIpAddress(data.ip)) throw new Error('malformed ipify response');
-      return {
-        ip: data.ip.trim(),
-        type: data.ip.includes(':') ? 'IPv6' : 'IPv4',
-        hostname: queriedDomain || reverseHostname,
-        queriedDomain,
-        resolvedIPs,
-        dnsData,
-        city: 'Global',
-        region: 'Internet',
-        country: 'Worldwide',
-        countryCode: '',
-        countryFlag: '🌐',
-        continent: 'Global',
-        latitude: 20,
-        longitude: 0,
-        timezone: {
-          id: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        },
-        connection: {
-          isp: 'Detected via IPify',
-          domain: queriedDomain,
-        },
-        source: 'api.ipify.org',
-        fetchedAt: new Date().toISOString(),
-      };
-    }
-  } catch {
-    // fallback exhausted
-  }
-
-  throw new Error('Unable to retrieve IP details. Please check your network connection.');
+  return {
+    ...geo,
+    // Hostname is the queried domain or real PTR only — never the ISP's
+    // connection.domain dressed up as a reverse-DNS hostname.
+    hostname: queriedDomain || reverseHostname || undefined,
+    queriedDomain,
+    resolvedIPs,
+    dnsData,
+    connection: {
+      ...geo.connection,
+      domain: queriedDomain || geo.connection.domain,
+    },
+    source: queriedDomain ? `DNS + ${geo.source}` : geo.source,
+  };
 }
 
 /**
  * Perform real latency measurements to Cloudflare and Google
  */
 export async function measureLatencies(): Promise<LatencyTestResult> {
-  const result: LatencyTestResult = {
-    cloudflareLatency: null,
-    googleLatency: null,
-    status: 'testing',
-    lastChecked: new Date().toLocaleTimeString(),
-  };
-
-  // Test Cloudflare edge (1.1.1.1)
-  try {
-    const t0 = performance.now();
-    await fetchWithTimeout('https://1.1.1.1/cdn-cgi/trace?_=' + Date.now(), 4000, {
-      cache: 'no-store',
-      mode: 'cors',
-    });
-    const t1 = performance.now();
-    result.cloudflareLatency = Math.round(t1 - t0);
-  } catch {
-    // try fallback image beacon
+  // Improvement: Cloudflare + Google measured in parallel.
+  const cloudflare = (async (): Promise<number | null> => {
     try {
       const t0 = performance.now();
-      await fetchWithTimeout('https://cloudflare.com/favicon.ico?_=' + Date.now(), 4000, {
-        mode: 'no-cors',
+      await fetchWithTimeout('https://1.1.1.1/cdn-cgi/trace?_=' + Date.now(), 4000, {
+        cache: 'no-store',
+        mode: 'cors',
+      });
+      return Math.round(performance.now() - t0);
+    } catch {
+      try {
+        const t0 = performance.now();
+        await fetchWithTimeout('https://cloudflare.com/favicon.ico?_=' + Date.now(), 4000, {
+          mode: 'no-cors',
+          cache: 'no-store',
+        });
+        return Math.round(performance.now() - t0);
+      } catch {
+        return null;
+      }
+    }
+  })();
+  const google = (async (): Promise<number | null> => {
+    try {
+      const t0 = performance.now();
+      await fetchWithTimeout('https://dns.google/resolve?name=example.com&type=A&_=' + Date.now(), 4000, {
         cache: 'no-store',
       });
-      const t1 = performance.now();
-      result.cloudflareLatency = Math.round(t1 - t0);
+      return Math.round(performance.now() - t0);
     } catch {
-      result.cloudflareLatency = null;
+      return null;
     }
-  }
-
-  // Test Google DNS (dns.google)
-  try {
-    const t0 = performance.now();
-    await fetchWithTimeout('https://dns.google/resolve?name=example.com&type=A&_=' + Date.now(), 4000, {
-      cache: 'no-store',
-    });
-    const t1 = performance.now();
-    result.googleLatency = Math.round(t1 - t0);
-  } catch {
-    result.googleLatency = null;
-  }
-
-  result.status = (result.cloudflareLatency !== null || result.googleLatency !== null) ? 'completed' : 'failed';
-  return result;
+  })();
+  const [cloudflareLatency, googleLatency] = await Promise.all([cloudflare, google]);
+  return {
+    cloudflareLatency,
+    googleLatency,
+    status: cloudflareLatency !== null || googleLatency !== null ? 'completed' : 'failed',
+    lastChecked: new Date().toLocaleTimeString(),
+  };
 }
 
 /**
@@ -606,9 +674,10 @@ export function getClientDeviceInfo(): ClientDeviceInfo {
     browser,
     os,
     screenResolution,
-    language: nav.language || 'en-US',
+    language: nav.language || 'Unknown',
     platform: nav.platform || 'Unknown',
-    connectionType: connection?.effectiveType || connection?.type || 'Broadband / Cellular',
+    // No Network Information API = unknown. Never invent 'Broadband / Cellular'.
+    connectionType: connection?.effectiveType || connection?.type || undefined,
     downlink: connection?.downlink,
     rtt: connection?.rtt,
     online: nav.onLine !== false,

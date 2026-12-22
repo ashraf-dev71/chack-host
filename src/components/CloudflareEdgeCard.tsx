@@ -54,7 +54,7 @@ export function CloudflareEdgeCard({
             <div className="flex items-center gap-2">
               <h2 className="text-base sm:text-lg font-bold text-slate-800">{L('Cloudflare Edge & Latency', 'Cloudflare Edge ও লেটেন্সি')}</h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
-                CDN-CGI Trace
+                {L('CDN-CGI Trace', 'CDN-CGI ট্রেস')}
               </span>
             </div>
             <p className="text-xs text-slate-500">{L('Direct edge server diagnostics, TLS negotiation, and live ping', 'সরাসরি edge সার্ভার ডায়াগনস্টিক্স, TLS নেগোসিয়েশন ও লাইভ পিং')}</p>
@@ -65,7 +65,7 @@ export function CloudflareEdgeCard({
           id="retest-latency-btn"
           onClick={onRetest}
           disabled={isRetesting}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+          className="inline-flex min-h-10 items-center gap-1.5 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
           title={L('Retest ping to edge nodes', 'edge নোডে পিং আবার পরীক্ষা')}
         >
           <RefreshCw className={`h-3.5 w-3.5 text-blue-600 ${isRetesting ? 'animate-spin' : ''}`} />
@@ -160,7 +160,7 @@ export function CloudflareEdgeCard({
         <div className="mt-5 pt-4 border-t border-slate-100">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-1.5">
             <Server className="h-3.5 w-3.5 text-orange-500" />
-            {L('Edge Trace Metadata', 'Edge Trace মেটাডেটা')}
+            {L('Edge Trace Metadata', 'Edge ট্রেস মেটাডেটা')}
           </h3>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -177,23 +177,23 @@ export function CloudflareEdgeCard({
 
             {/* HTTP Protocol */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Protocol', 'প্রোটোকল')}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('HTTP Protocol', 'HTTP প্রোটোকল')}</span>
               <span className="text-sm font-bold font-mono text-emerald-600 block mt-0.5">
                 {trace.http || '—'}
               </span>
-              <span className="text-[10px] text-slate-500 block mt-0.5">
-                {trace.visit_scheme?.toUpperCase() || 'HTTPS'}
+              <span className="text-[10px] text-slate-600 block mt-0.5">
+                {L('Scheme', 'স্কিম')}: {trace.visit_scheme?.toUpperCase() || 'HTTPS'}
               </span>
             </div>
 
             {/* TLS Version */}
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('TLS Cipher', 'TLS সাইফার')}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('TLS Version', 'TLS সংস্করণ')}</span>
               <span className="text-sm font-bold font-mono text-indigo-600 block mt-0.5">
-                {trace.tls || '—'}
+                {trace.tlsVersion || trace.tls || '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                {L('Encrypted Stream', 'এনক্রিপ্ট করা স্ট্রিম')}
+                {L('Encrypted connection (version, not cipher)', 'এনক্রিপ্ট করা সংযোগ (সংস্করণ, সাইফার নয়)')}
               </span>
             </div>
 
@@ -201,10 +201,12 @@ export function CloudflareEdgeCard({
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('SNI Status', 'SNI অবস্থা')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.sni || '—'}
+                {trace.sni === 'plaintext' && lang === 'bn' ? 'খোলা (plaintext)' : trace.sni || '—'}
               </span>
-              <span className="text-[10px] text-slate-500 block mt-0.5">
-                Server Name Ind.
+              <span className="text-[10px] text-slate-600 block mt-0.5">
+                {trace.sni === 'plaintext'
+                  ? L('Server Name Indication sent in clear', 'সার্ভারের নাম (SNI) খোলা পাঠানো হয়েছে')
+                  : L('Server Name Indication', 'সার্ভারের নাম নির্দেশক (SNI)')}
               </span>
             </div>
 
@@ -215,7 +217,7 @@ export function CloudflareEdgeCard({
                 {trace.warp === 'on' ? L('Active (ON)', 'সক্রিয় (ON)') : trace.warp ? L('Disabled', 'নিষ্ক্রিয়') : '—'}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                {L('Zero Trust Client', 'Zero Trust ক্লায়েন্ট')}
+                {L('Zero Trust Client', 'জিরো ট্রাস্ট ক্লায়েন্ট')}
               </span>
             </div>
 
@@ -226,7 +228,7 @@ export function CloudflareEdgeCard({
                 {trace.loc || L('Global', 'গ্লোবাল')}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
-                {L('Country Geo', 'দেশের জিও')}
+                {L('Country Geo', 'দেশের অবস্থান')}
               </span>
             </div>
           </div>

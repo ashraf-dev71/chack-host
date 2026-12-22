@@ -1,11 +1,3 @@
-export interface DNSRecordItem {
-  name: string;
-  type: string;
-  ttl?: number;
-  data: string;
-  priority?: number;
-}
-
 export interface DomainDNSData {
   domain: string;
   a: string[];
@@ -18,8 +10,18 @@ export interface DomainDNSData {
   srv?: SrvRecord[];
   caa?: CaaRecord[];
   security?: DnsSecurityData;
+  /** Record types whose lookup FAILED (unknown — not "0 records"). */
+  unknownTypes?: string[];
+  /** Domain does not exist (NXDOMAIN). */
+  nxdomain?: boolean;
+  /** RFC 7505 null MX: domain accepts no mail by design. */
+  nullMx?: boolean;
   httpStatus?: {
+    /** Legacy flag: true only means "host responded to the probe".
+     *  A no-cors probe cannot see the HTTP status — label it
+     *  "responded", never plain "Online". */
     online: boolean;
+    state?: 'responded' | 'unreachable' | 'unknown';
     statusCode?: number;
     latencyMs?: number;
     protocol?: string;
@@ -43,8 +45,9 @@ export interface IPDetails {
   continent: string;
   continentCode?: string;
   postal?: string;
-  latitude: number;
-  longitude: number;
+  /** null = coordinates unknown. Never invent 0,0 / 20,0 pins. */
+  latitude: number | null;
+  longitude: number | null;
   timezone: {
     id: string;
     abbr?: string;
@@ -73,6 +76,10 @@ export interface IPDetails {
   };
   source: string;
   fetchedAt: string;
+  /** false = geolocation providers failed; geo fields are Unknown and the
+   *  result is DNS/domain data only. UI must label it, never invent geo. */
+  geoKnown?: boolean;
+  geoError?: string;
 }
 
 export interface CloudflareTrace {
@@ -86,7 +93,9 @@ export interface CloudflareTrace {
   coloCity?: string;
   http?: string;
   loc?: string;
+  /** TLS version (e.g. TLSv1.3) — NOT a cipher suite. Label accordingly. */
   tls?: string;
+  tlsVersion?: string;
   sni?: string;
   warp?: string;
   gateway?: string;
@@ -157,6 +166,10 @@ export interface DnsSecurityItem {
 }
 
 export interface DnsSecurityData {
+  /** false = TXT lookup failed; SPF is unknown, excluded from scoring. */
+  spfKnown?: boolean;
+  /** false = CAA lookup failed; CAA is unknown, never "missing". */
+  caaKnown?: boolean;
   spf: DnsSecurityItem;
   dmarc: DnsSecurityItem;
   dkim: DnsSecurityItem & { selectorsChecked: string[]; foundSelectors: string[] };

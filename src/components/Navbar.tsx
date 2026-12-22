@@ -26,9 +26,9 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
           <div>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-host">Host</span></span>
-              <span className="hidden xs:inline-flex sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 max-[420px]:hidden">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                LIVE
+              <span className="live-version-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+                {pick(lang, 'LIVE', 'লাইভ')} · {APP_VERSION_LABEL}
               </span>
             </div>
             <p className="text-xs text-slate-500 hidden sm:block">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</p>
@@ -37,15 +37,15 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
 
         {/* Desktop left status (brand lives in the sidebar on lg+) */}
         <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            LIVE · {APP_VERSION_LABEL}
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
+            {pick(lang, 'LIVE', 'লাইভ')} · {APP_VERSION_LABEL}
           </span>
           <span className="text-xs text-slate-500 truncate">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</span>
         </div>
 
         {/* Quick status badges & actions */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0 ml-auto">
+        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3 min-w-0 ml-auto">
           {latency !== null && latency !== undefined && (
             <div 
               id="header-latency-badge"

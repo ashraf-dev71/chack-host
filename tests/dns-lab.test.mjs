@@ -1,9 +1,10 @@
 // DNS Lab logic tests (v2.4.1). Run: node tests/dns-lab.test.mjs
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { fetchDnsLab, fetchEmailDeep } from '../src/services/dnsLabService.ts';
 import {
   DNS_RECORD_TYPES, parseDohResponse, digCommand, ttlRemaining, formatTtl,
-  dnsHealthScore, dnssecVerdict, wildcardVerdict, randomLabel,
+  dnsHealthScore, dnssecVerdict, wildcardVerdict, wildcardVerdictMulti, caaRestrictsIssuance, randomLabel,
   takeoverService, danglingCnameRisk, spfLookupMechanisms, findSpfRecord,
   countSpfLookups, parseTagRecord, wwwConsistency, reverseDnsName,
   fcrdnsVerdict, median, rankSpeed, makeSnapshot, parseSnapshots,
@@ -259,8 +260,8 @@ check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync',
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.equal(pkg.version, '2.4.1');
-  assert.match(sw, /checkhost-v2\.4\.1-shell/);
+  assert.equal(pkg.version, '2.4.2');
+  assert.match(sw, /checkhost-v2\.4\.2-shell/);
   assert.match(app, /#\/dns-lab/);
   assert.match(app, /<DnsLabPage/);
   assert.match(app, /Open DNS Lab/);
@@ -420,18 +421,238 @@ check('tab pills never shrink/overlap on phone width (v2.4.1 problem 3)', () => 
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const dnsCard = readFileSync(new URL('../src/components/DomainDNSCard.tsx', import.meta.url), 'utf8');
   // Lab tab buttons: flex-none + shrink-0 + nowrap + >=40px height.
-  assert.match(page, /flex-none shrink-0 min-h-10 px-4 rounded-full text-sm font-bold whitespace-nowrap/);
+  assert.match(page, /flex-none shrink-0 min-h-11 px-4 rounded-full text-sm font-bold whitespace-nowrap/);
   // Strip scrolls horizontally at full width, active pill auto-scrolls in.
   assert.match(page, /dns-tabs flex gap-1\.5 overflow-x-auto w-full min-w-0 flex-1/);
   assert.match(page, /tabStripRef/);
   assert.match(page, /strip\.scrollTo/);
   // Record-type filter chips + intro chips get the same protection.
-  assert.match(page, /flex-none shrink-0 whitespace-nowrap min-h-10 px-3 rounded-lg/);
+  assert.match(page, /flex-none shrink-0 whitespace-nowrap min-h-11 px-3 rounded-lg/);
   assert.match(page, /flex-none shrink-0 whitespace-nowrap text-xs font-mono/);
   // CSS belt protects every .dns-tabs strip, dashboard included.
   assert.match(css, /\.dns-tabs > button \{ flex: 0 0 auto; \}/);
   // Dashboard DNS record tabs already had shrink-0 + nowrap (audited safe).
   assert.match(dnsCard, /shrink-0[^"]*whitespace-nowrap/);
 });
+
+
+/* ---- v2.4.2 DNS Lab logic regressions (slices B/E/F) ---- */
+import {
+  findSpfRecords, isLikelySubdomain, snapshotHasRecords, isBlockedResolverHost,
+} from '../src/services/dnsLabLogic.ts';
+
+check('v2.4.2 TTL unknown honesty (E10)', () => {
+  assert.equal(formatTtl(NaN), 'unknown');
+  assert.equal(formatTtl(Infinity), 'unknown');
+  assert.equal(formatTtl(null), 'unknown');
+  assert.equal(ttlRemaining(null, 1000, 2000), null);
+  assert.equal(ttlRemaining(60, NaN, 2000), null);
+  assert.equal(ttlRemaining(60, 999999, 1000), 60); // future fetchedAt cannot inflate
+  const noTtl = parseDohResponse(
+    { Status: 0, Answer: [{ name: 'x.com.', type: 1, data: '1.2.3.4' }] }, 'x.com', 'A',
+  );
+  assert.equal(noTtl.answers[0].ttl, null);
+});
+
+check('v2.4.2 health: NXDOMAIN no score, tiny subset null, subdomain caveat (B-P1/P2, E5)', () => {
+  const nx = dnsHealthScore({
+    nxdomain: true, domain: 'zzqqxx-nonexistent-12345.com',
+    nsCount: 0, soaPresent: false, ttls: [], ipv6Present: false,
+    dnssec: 'not-signed', caaPresent: false, spfStatus: 'fail',
+    dmarcStatus: 'fail', wwwStatus: 'fail', wildcard: false,
+  });
+  assert.equal(nx.score, null);
+  assert.match(nx.caveat, /NXDOMAIN/);
+  assert.ok(nx.checks.every((c) => c.status === 'unknown'));
+  const tiny = dnsHealthScore({
+    nsCount: 2, soaPresent: null, ttls: null, ipv6Present: null,
+    dnssec: 'unknown', caaPresent: null, spfStatus: 'unknown',
+    dmarcStatus: 'unknown', wwwStatus: 'unknown', wildcard: null,
+  });
+  assert.equal(tiny.score, null);
+  assert.equal(tiny.partial, true);
+  const sub = dnsHealthScore({
+    domain: 'www.google.com',
+    nsCount: 0, soaPresent: false, ttls: [300], ipv6Present: true,
+    dnssec: 'not-signed', caaPresent: false, spfStatus: 'fail',
+    dmarcStatus: 'fail', wwwStatus: 'warn', wildcard: false,
+  });
+  assert.match(sub.caveat, /apex/);
+  assert.equal(isLikelySubdomain('www.google.com'), true);
+  assert.equal(isLikelySubdomain('google.com'), false);
+  assert.equal(isLikelySubdomain('example.co.uk'), false);
+  assert.equal(isLikelySubdomain('www.example.co.uk'), true);
+  // TTL detail dedupes repeated values (B-P9)
+  const ttl = dnsHealthScore({
+    nsCount: 4, soaPresent: true, ttls: [333000, 333000, 333000, 333000],
+    ipv6Present: true, dnssec: 'validated', caaPresent: true,
+    spfStatus: 'pass', dmarcStatus: 'pass', wwwStatus: 'pass', wildcard: false,
+  });
+  const ttlCheck = ttl.checks.find((c) => c.id === 'ttl');
+  assert.equal((ttlCheck.detail.match(/3d 20h/g) || []).length, 1);
+});
+
+await (async () => {
+  // SPF self-include loop seeded by root domain (E15)
+  const self = await countSpfLookups(
+    'v=spf1 include:self.example.com -all',
+    async () => ['v=spf1 include:self.example.com -all'],
+    { rootDomain: 'self.example.com' },
+  );
+  assert.equal(self.count, 1);
+  assert.deepEqual(self.loops, ['self.example.com']);
+  pass++; console.log('ok - v2.4.2 SPF self-include loop (E15)');
+
+  // Duplicate SPF: worst count wins, flagged unknown (E15)
+  const dup = await countSpfLookups(
+    'v=spf1 -all',
+    async () => ['v=spf1 include:a.com include:b.com -all'],
+    { rootDomain: 'dup.example.com', extraRecords: ['v=spf1 include:x.com -all'] },
+  );
+  assert.equal(dup.unknown, true);
+  assert.ok(dup.count >= 2);
+  assert.equal(findSpfRecords(['v=spf1 -all', 'v=spf1 ~all']).length, 2);
+  pass++; console.log('ok - v2.4.2 SPF duplicate records (E15)');
+})();
+
+check('v2.4.2 snapshots salvage + cap + diff dedupe + empty guard (E11/B-P4/P7)', () => {
+  const good = makeSnapshot('google.com', { A: ['1.2.3.4'] }, 1000);
+  const corrupt = { domain: 'bad.com', at: 2000, records: { A: '1.1.1.1', MX: ['10 mail.bad.com'] } };
+  const many = Array.from({ length: 30 }, (_, i) => makeSnapshot(`d${i}.com`, { A: ['1.1.1.1'] }, i + 1));
+  const parsed = parseSnapshots(JSON.stringify([good, corrupt, ...many]));
+  assert.equal(parsed.length, 20);
+  assert.equal(parsed[0].domain, 'google.com');
+  assert.deepEqual(parsed[1].records, { MX: ['10 mail.bad.com'] });
+  const older = { domain: 'x.com', at: 1, records: { A: ['1.1.1.1', '1.1.1.1'] } };
+  const newer = { domain: 'x.com', at: 2, records: { A: ['2.2.2.2', '2.2.2.2'] } };
+  const diff = diffSnapshots(older, newer);
+  assert.deepEqual(diff.rows[0].added, ['2.2.2.2']);
+  assert.deepEqual(diff.rows[0].removed, ['1.1.1.1']);
+  assert.equal(snapshotHasRecords({}), false);
+  assert.equal(snapshotHasRecords({ A: [] }), false);
+  assert.equal(snapshotHasRecords({ A: ['1.2.3.4'] }), true);
+});
+
+check('v2.4.2 custom resolver blocks loopback/LAN/private (F-P12)', () => {
+  for (const bad of [
+    'https://127.0.0.1:8443/dns-query', 'https://192.168.1.1/dns-query',
+    'https://[::1]/dns-query', 'https://localhost/dns-query',
+    'https://10.0.0.5/dns-query', 'https://[fd00::1]/dns-query',
+    'https://169.254.169.254/dns-query', 'https://printer.local/dns-query',
+  ]) {
+    assert.equal(validateCustomResolver(bad).ok, false, bad);
+  }
+  assert.equal(validateCustomResolver('https://dns.google/resolve').ok, true);
+  assert.equal(isBlockedResolverHost('8.8.8.8'), false);
+  assert.equal(isBlockedResolverHost('::ffff:127.0.0.1'), true);
+});
+
+check('FIX2 TEAM-10 P3/P6/P8 health: iodef-only CAA warn, ~all not strict, AAAA wildcard', () => {
+  assert.deepEqual(caaRestrictsIssuance(['0 iodef "mailto:a@b.com"']),
+    { restricts: false, iodefOnly: true, tags: ['iodef'] });
+  assert.equal(caaRestrictsIssuance(['0 issue "letsencrypt.org"']).restricts, true);
+  assert.equal(caaRestrictsIssuance(null).restricts, null);
+  const h = dnsHealthScore({
+    nsCount: 2, soaPresent: true, ttls: [300], ipv6Present: true,
+    dnssec: 'validated', caaPresent: false,
+    caaDetail: 'CAA has only an iodef reporting address — it restricts nothing, any CA may still issue certificates.',
+    spfStatus: 'pass', spfDetail: 'SPF present, ends with ~all (softfail — not strict).',
+    dmarcStatus: 'pass', wwwStatus: 'pass', wildcard: false,
+  });
+  const caa = h.checks.find((c) => c.id === 'caa');
+  assert.equal(caa.status, 'warn');
+  assert.match(caa.detail, /iodef/);
+  assert.doesNotMatch(h.checks.find((c) => c.id === 'spf').detail, /strict \(-all\)/);
+  const nodata = parseDohResponse({ Status: 0 }, 'rand.x.com', 'A');
+  const aaaa = parseDohResponse({
+    Status: 0, Answer: [{ name: 'rand.x.com.', type: 28, TTL: 60, data: '2001:db8::1' }],
+  }, 'rand.x.com', 'AAAA');
+  const err = parseDohResponse({ Status: 2 }, 'rand.x.com', 'AAAA');
+  assert.equal(wildcardVerdictMulti([nodata, aaaa]), true);
+  assert.equal(wildcardVerdictMulti([nodata, err]), null);
+  assert.equal(wildcardVerdictMulti([nodata, nodata]), false);
+});
+
+await (async () => {
+  const realFetch = globalThis.fetch;
+  const txt = (name, values) => ({
+    Status: 0,
+    Answer: values.map((data) => ({ name: `${name}.`, type: 16, TTL: 60, data: `"${data}"` })),
+  });
+  try {
+    // P2/P4/P5: nested SPF include fails, incomplete tag records,
+    // 2 DKIM selectors fail -> SPF warn (never pass), tags incomplete,
+    // DKIM known=false (never definitive not-found).
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url));
+      const name = u.searchParams.get('name') || '';
+      if (name === '_spf.nested.example' || name.startsWith('google._domainkey') ||
+          name.startsWith('selector1._domainkey')) throw new Error('doh down');
+      const map = {
+        '_dmarc.partial.example': ['v=DMARC1; p=reject'],
+        'default._bimi.partial.example': ['v=BIMI1'],
+        '_mta-sts.partial.example': ['v=STSv1'],
+        '_smtp._tls.partial.example': ['v=TLSRPTv1'],
+      };
+      return { ok: true, status: 200, json: async () => txt(name, map[name] || []) };
+    };
+    const email = await fetchEmailDeep(
+      'partial.example', ['v=spf1 include:_spf.nested.example -all']);
+    assert.equal(email.spf.status, 'warn');
+    assert.equal(email.spf.countUnknown, true);
+    assert.match(email.spf.detail, /count is incomplete/);
+    assert.equal(email.bimi.status, 'incomplete');
+    assert.equal(email.mtaSts.status, 'incomplete');
+    assert.equal(email.tlsRpt.status, 'incomplete');
+    assert.equal(email.dkim.known, false);
+    assert.deepEqual(email.dkim.foundSelectors, []);
+    pass++; console.log('ok - FIX2 TEAM-10 P2/P4/P5 email deep partial-unknown honesty');
+
+    // Complete tag records still present; testing DKIM separated.
+    globalThis.fetch = async (url) => {
+      const u = new URL(String(url));
+      const name = u.searchParams.get('name') || '';
+      const map = {
+        '_dmarc.good.example': ['v=DMARC1; p=reject'],
+        'default._bimi.good.example': ['v=BIMI1; l=https://good.example/logo.svg'],
+        '_mta-sts.good.example': ['v=STSv1; id=20260101'],
+        '_smtp._tls.good.example': ['v=TLSRPTv1; rua=mailto:tls@good.example'],
+        'google._domainkey.good.example': ['v=DKIM1; t=y; p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC7'],
+      };
+      return { ok: true, status: 200, json: async () => txt(name, map[name] || []) };
+    };
+    const good = await fetchEmailDeep('good.example', ['v=spf1 -all']);
+    assert.equal(good.bimi.status, 'present');
+    assert.equal(good.mtaSts.status, 'present');
+    assert.equal(good.tlsRpt.status, 'present');
+    assert.deepEqual(good.dkim.foundSelectors, []);
+    assert.deepEqual(good.dkim.testingSelectors, ['google']);
+    assert.equal(good.dkim.known, true);
+    pass++; console.log('ok - FIX2 TEAM-10 P4/P9 complete tags present, t=y testing separated');
+
+    // P1: NXDOMAIN nulls every residual verdict.
+    globalThis.fetch = async () => ({
+      ok: true, status: 200, json: async () => ({ Status: 3 }),
+    });
+    const nx = await fetchDnsLab('nx.example');
+    assert.equal(nx.nxdomain, true);
+    assert.equal(nx.health.score, null);
+    assert.equal(nx.email.spf.status, 'unknown');
+    assert.equal(nx.email.dmarc.status, 'unknown');
+    assert.equal(nx.email.dkim.known, false);
+    assert.equal(nx.email.bimi.status, 'unknown');
+    assert.equal(nx.email.mtaSts.status, 'unknown');
+    assert.equal(nx.email.tlsRpt.status, 'unknown');
+    assert.equal(nx.wildcard, null);
+    assert.equal(nx.dnssec.verdict, 'unknown');
+    assert.equal(nx.dnssec.dsCount, null);
+    assert.equal(nx.dnssec.dnskeyCount, null);
+    assert.equal(nx.dnssec.ad, null);
+    pass++; console.log('ok - FIX2 TEAM-10 P1 NXDOMAIN residual verdicts unknown/NA');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+})();
+
 
 console.log(`\nAll ${pass} DNS Lab tests passed (v2.4.1)`);

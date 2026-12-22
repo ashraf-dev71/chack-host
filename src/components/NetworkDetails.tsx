@@ -47,7 +47,7 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
             href={`https://bgp.he.net/AS${details.connection.asn}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden sm:flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-mono text-blue-600 border border-slate-200 transition-colors"
+            className="print-link hidden sm:inline-flex min-h-10 items-center gap-1 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-mono text-blue-600 border border-slate-200 transition-colors"
             title={L('View BGP Routing & Peering Details on Hurricane Electric', 'Hurricane Electric-এ BGP রাউটিং ও পিয়ারিং বিবরণ দেখুন')}
           >
             <span>{L('BGP Info', 'BGP তথ্য')}</span>
@@ -115,8 +115,10 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
           <div>
             <h4 className="text-sm font-bold text-slate-800">{L('Security & Privacy Classification', 'নিরাপত্তা ও গোপনীয়তা শ্রেণিবিন্যাস')}</h4>
             <p className="text-xs text-slate-500">
-              {isSuspicious
-                ? L('Traffic shows signs of proxy, hosting facility, or privacy tunnel.', 'ট্র্যাফিকে proxy, হোস্টিং সুবিধা বা গোপনীয়তা টানেলের লক্ষণ আছে।')
+              {security.isProxy || security.isVpn || security.isTor
+                ? L('Traffic shows signs of proxy, VPN, or Tor privacy tunnel.', 'ট্র্যাফিকে proxy, VPN বা Tor গোপনীয়তা টানেলের লক্ষণ আছে।')
+                : security.isHosting
+                  ? L('This IP belongs to a datacenter / hosting facility (no proxy, VPN or Tor detected).', 'এই IP একটি ডেটাসেন্টার / হোস্টিং সুবিধার (proxy, VPN বা Tor শনাক্ত হয়নি)।')
                 : securityBadges.some((b) => b.active !== undefined)
                   ? L('Connection appears to be a residential or direct ISP broadcast address.', 'কানেকশনটি আবাসিক বা সরাসরি ISP ঠিকানা মনে হচ্ছে।')
                   : L('Security classification data was not provided by the lookup API.', 'খোঁজের API নিরাপত্তা শ্রেণিবিন্যাসের ডেটা দেয়নি।')}

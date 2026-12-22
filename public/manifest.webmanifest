@@ -1,14 +1,77 @@
 {
-  "name": "CheckHost — IP Checker & Geolocation",
+  "name": "CheckHost \u2014 IP Checker & Geolocation",
   "short_name": "CheckHost",
-  "description": "IP lookup, DNS, WHOIS/RDAP, SSL, propagation, subdomain and network diagnostics.",
+  "description": "IP lookup, DNS records and DNS Lab, WHOIS/RDAP, SSL, propagation, subdomain and network diagnostics.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f6f9fc",
-  "theme_color": "#8b5cf6",
+  "theme_color": "#0a1128",
   "icons": [
-    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "icon-maskable.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "./",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": [
+    "utilities",
+    "productivity"
+  ],
+  "shortcuts": [
+    {
+      "name": "DNS Lab",
+      "short_name": "DNS Lab",
+      "description": "All 17 DNS record types, health score and DNSSEC check",
+      "url": "./#/dns-lab",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Check google.com (example)",
+      "short_name": "Example check",
+      "description": "Example lookup that auto-runs",
+      "url": "./?q=google.com",
+      "icons": [
+        {
+          "src": "icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
   ]
 }

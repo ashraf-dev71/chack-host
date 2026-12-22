@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, CalendarClock, Lock, RefreshCw, ScrollText, ShieldCheck } from 'lucide-react';
 import type { RdapInfo, SslInfo } from '../types';
 import { fetchRdap, fetchSslInfo } from '../services/proService';
-import { pick, t, type Lang } from '../i18n';
+import { formatDate, formatNumber, pick, t, type Lang } from '../i18n';
 
 interface ProInsightsProps {
   /** Domain when a domain was searched, otherwise the IP being shown. */
@@ -16,11 +16,27 @@ type LoadState<T> =
   | { status: 'ok'; data: T }
   | { status: 'error'; message: string };
 
-function fmtDate(iso?: string): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+/** RDAP/EPP status tokens in Bangla; unknown tokens stay raw (registry data). */
+const RDAP_STATUS_BN: Record<string, string> = {
+  active: 'সক্রিয়', inactive: 'নিষ্ক্রিয়', ok: 'ঠিক আছে',
+  clienttransferprohibited: 'ক্লায়েন্ট-ট্রান্সফার নিষিদ্ধ',
+  clientdeleteprohibited: 'ক্লায়েন্ট-মুছে ফেলা নিষিদ্ধ',
+  clientupdateprohibited: 'ক্লায়েন্ট-আপডেট নিষিদ্ধ',
+  clienthold: 'ক্লায়েন্ট হোল্ড', serverhold: 'সার্ভার হোল্ড',
+  servertransferprohibited: 'সার্ভার-ট্রান্সফার নিষিদ্ধ',
+  serverdeleteprohibited: 'সার্ভার-মুছে ফেলা নিষিদ্ধ',
+  serverupdateprohibited: 'সার্ভার-আপডেট নিষিদ্ধ',
+  pendingdelete: 'মুছে ফেলা অপেক্ষমাণ', pendingtransfer: 'ট্রান্সফার অপেক্ষমাণ',
+  redemptionperiod: 'রিডেম্পশন সময়কাল', renewperiod: 'নবায়ন সময়কাল',
+  transferperiod: 'ট্রান্সফার সময়কাল', addperiod: 'যোগের সময়কাল',
+  autorenewperiod: 'অটো-নবায়ন সময়কাল',
+};
+function localizeRdapStatus(lang: Lang, statuses: string[]): string | undefined {
+  if (!statuses.length) return undefined;
+  if (lang !== 'bn') return statuses.join(', ');
+  return statuses
+    .map((s) => RDAP_STATUS_BN[s.toLowerCase().replace(/[^a-z]/g, '')] || s)
+    .join(', ');
 }
 
 function Row({ label, value }: { label: string; value?: string | null }) {
@@ -34,7 +50,8 @@ function Row({ label, value }: { label: string; value?: string | null }) {
 
 function Skeleton({ lang = 'en' }: { lang?: Lang }) {
   return (
-    <div className="animate-pulse space-y-2 py-1" aria-label={pick(lang, 'Loading', 'লোড হচ্ছে')}>
+    <div className="animate-pulse space-y-2 py-1" role="status" aria-label={pick(lang, 'Loading', 'লোড হচ্ছে')}>
+      <span className="sr-only">{pick(lang, 'Loading…', 'লোড হচ্ছে…')}</span>
       <div className="h-3.5 bg-slate-100 rounded w-3/4" />
       <div className="h-3.5 bg-slate-100 rounded w-1/2" />
       <div className="h-3.5 bg-slate-100 rounded w-2/3" />
@@ -48,6 +65,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
   const [rdap, setRdap] = useState<LoadState<RdapInfo>>({ status: 'loading' });
   const [ssl, setSsl] = useState<LoadState<SslInfo>>({ status: 'loading' });
   const [rdapRetry, setRdapRetry] = useState(0);
+  const [sslRetry, setSslRetry] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -78,7 +96,8 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
     return () => {
       cancelled = true;
     };
-  }, [target, isDomain]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, isDomain, sslRetry]);
 
   const expiryWarn =
     rdap.status === 'ok' &&
@@ -115,14 +134,14 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
           {rdap.status === 'ok' && rdap.data.kind === 'domain' && (
             <>
               <Row label={L('Registrar', 'রেজিস্ট্রার')} value={rdap.data.registrar} />
-              <Row label={L('Registered', 'নিবন্ধিত')} value={fmtDate(rdap.data.registeredAt)} />
-              <Row label={L('Expires', 'মেয়াদ শেষ')} value={fmtDate(rdap.data.expiresAt)} />
-              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={fmtDate(rdap.data.lastChangedAt)} />
+              <Row label={L('Registered', 'নিবন্ধিত')} value={formatDate(lang, rdap.data.registeredAt)} />
+              <Row label={L('Expires', 'মেয়াদ শেষ')} value={formatDate(lang, rdap.data.expiresAt)} />
+              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={formatDate(lang, rdap.data.lastChangedAt)} />
               <Row
                 label="DNSSEC"
                 value={rdap.data.dnssec === null || rdap.data.dnssec === undefined ? L('Not reported', 'জানানো হয়নি') : rdap.data.dnssec ? L('Signed', 'স্বাক্ষরিত') : L('Not signed', 'স্বাক্ষরিত নয়')}
               />
-              <Row label={L('Status', 'অবস্থা')} value={rdap.data.status.join(', ') || undefined} />
+              <Row label={L('Status', 'অবস্থা')} value={localizeRdapStatus(lang, rdap.data.status)} />
               <Row label={L('Nameservers', 'নেমসার্ভার')} value={rdap.data.nameservers.join(', ') || undefined} />
               {rdap.data.daysToExpiry !== null && rdap.data.daysToExpiry !== undefined && (
                 <p
@@ -134,8 +153,8 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
                 >
                   <CalendarClock className="h-4 w-4 shrink-0" />
                   {rdap.data.daysToExpiry < 0
-                    ? (lang === 'bn' ? `ডোমেইনের মেয়াদ ${Math.abs(rdap.data.daysToExpiry)} দিন আগে শেষ হয়েছে!` : `Domain expired ${Math.abs(rdap.data.daysToExpiry)} days ago!`)
-                    : (lang === 'bn' ? `মেয়াদ শেষ হতে ${rdap.data.daysToExpiry} দিন বাকি${expiryWarn ? ' — শীঘ্রই নবায়ন করুন' : ''}` : `${rdap.data.daysToExpiry} days until expiry${expiryWarn ? ' — renew soon' : ''}`)}
+                    ? (lang === 'bn' ? `ডোমেইনের মেয়াদ ${formatNumber(lang, Math.abs(rdap.data.daysToExpiry))} দিন আগে শেষ হয়েছে!` : `Domain expired ${Math.abs(rdap.data.daysToExpiry)} days ago!`)
+                    : (lang === 'bn' ? `মেয়াদ শেষ হতে ${formatNumber(lang, rdap.data.daysToExpiry)} দিন বাকি${expiryWarn ? ' — শীঘ্রই নবায়ন করুন' : ''}` : `${rdap.data.daysToExpiry} days until expiry${expiryWarn ? ' — renew soon' : ''}`)}
                 </p>
               )}
             </>
@@ -147,9 +166,9 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
               <Row label={L('Range', 'রেঞ্জ')} value={rdap.data.networkRange} />
               <Row label={L('Organization', 'প্রতিষ্ঠান')} value={rdap.data.registrantOrg} />
               <Row label={L('Country', 'দেশ')} value={rdap.data.country} />
-              <Row label={L('Registered', 'নিবন্ধিত')} value={fmtDate(rdap.data.registeredAt)} />
-              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={fmtDate(rdap.data.lastChangedAt)} />
-              <Row label={L('Status', 'অবস্থা')} value={rdap.data.status.join(', ') || undefined} />
+              <Row label={L('Registered', 'নিবন্ধিত')} value={formatDate(lang, rdap.data.registeredAt)} />
+              <Row label={L('Last changed', 'শেষ পরিবর্তন')} value={formatDate(lang, rdap.data.lastChangedAt)} />
+              <Row label={L('Status', 'অবস্থা')} value={localizeRdapStatus(lang, rdap.data.status)} />
             </>
           )}
           <p className="text-[11px] text-slate-400 mt-3">{L('Source: RDAP registry data via rdap.org, with IANA-bootstrap fallback.', 'উৎস: rdap.org হয়ে RDAP রেজিস্ট্রি ডেটা, IANA-বুটস্ট্র্যাপ ফলব্যাকসহ।')}</p>
@@ -171,20 +190,31 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
           )}
           {isDomain && ssl.status === 'loading' && <Skeleton lang={lang} />}
           {isDomain && ssl.status === 'error' && (
-            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" /> {ssl.message}
-            </p>
+            <div role="alert" className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg p-3">
+              <p className="flex gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {lang === 'bn' ? 'সার্টিফিকেটের তথ্য পাওয়া যায়নি — অবস্থা অজানা। আবার চেষ্টা করুন।' : ssl.message}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSslRetry((n) => n + 1)}
+                className="mt-2.5 inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-800 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {L('Retry SSL', 'SSL আবার চেষ্টা করুন')}
+              </button>
+            </div>
           )}
           {isDomain && ssl.status === 'ok' && (
             <>
               <Row label={L('Issuer', 'ইস্যুকারী')} value={ssl.data.issuer} />
-              <Row label={L('Valid from', 'কার্যকর শুরু')} value={fmtDate(ssl.data.notBefore)} />
-              <Row label={L('Valid until', 'কার্যকর শেষ')} value={fmtDate(ssl.data.notAfter)} />
+              <Row label={L('Valid from', 'কার্যকর শুরু')} value={formatDate(lang, ssl.data.notBefore)} />
+              <Row label={L('Valid until', 'কার্যকর শেষ')} value={formatDate(lang, ssl.data.notAfter)} />
               <Row
                 label={L('Covers', 'কভার করে')}
                 value={
                   ssl.data.dnsNames.length > 6
-                    ? `${ssl.data.dnsNames.slice(0, 6).join(', ')} +${ssl.data.dnsNames.length - 6} more`
+                    ? `${ssl.data.dnsNames.slice(0, 6).join(', ')} +${formatNumber(lang, ssl.data.dnsNames.length - 6)} ${L('more', 'আরও')}`
                     : ssl.data.dnsNames.join(', ') || undefined
                 }
               />
@@ -199,13 +229,13 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
               >
                 <ShieldCheck className="h-4 w-4 shrink-0" />
                 {ssl.data.state === 'expired'
-                  ? (lang === 'bn' ? `সর্বশেষ লগ করা সার্টিফিকেটের মেয়াদ ${Math.abs(ssl.data.daysRemaining)} দিন আগে শেষ হয়েছে।` : `Newest logged certificate expired ${Math.abs(ssl.data.daysRemaining)} days ago.`)
+                  ? (lang === 'bn' ? `সর্বশেষ লগ করা সার্টিফিকেটের মেয়াদ ${formatNumber(lang, Math.abs(ssl.data.daysRemaining))} দিন আগে শেষ হয়েছে।` : `Newest logged certificate expired ${Math.abs(ssl.data.daysRemaining)} days ago.`)
                   : ssl.data.state === 'not-yet-valid'
                     ? L('Newest logged certificate is not valid yet.', 'সর্বশেষ লগ করা সার্টিফিকেট এখনো কার্যকর হয়নি।')
-                    : (lang === 'bn' ? `${ssl.data.daysRemaining} দিন বাকি${ssl.data.state === 'expiring-soon' ? ' — শীঘ্রই মেয়াদ শেষ' : ''}` : `${ssl.data.daysRemaining} days remaining${ssl.data.state === 'expiring-soon' ? ' — expiring soon' : ''}`)}
+                    : (lang === 'bn' ? `${formatNumber(lang, ssl.data.daysRemaining)} দিন বাকি${ssl.data.state === 'expiring-soon' ? ' — শীঘ্রই মেয়াদ শেষ' : ''}` : `${ssl.data.daysRemaining} days remaining${ssl.data.state === 'expiring-soon' ? ' — expiring soon' : ''}`)}
               </p>
               <p className="text-[11px] text-slate-400 mt-3">
-                {L('Source', 'উৎস')}: {ssl.data.source}. {L("Browsers cannot read a site's live certificate, so this is the newest publicly logged certificate for the domain.", 'ব্রাউজার সাইটের লাইভ সার্টিফিকেট পড়তে পারে না, তাই এটি ডোমেইনের সর্বশেষ প্রকাশ্যে লগ করা সার্টিফিকেট।')}
+                {L('Source', 'উৎস')}: {lang === 'bn' ? ssl.data.source.replace('(certificate-transparency logs)', '(সার্টিফিকেট-ট্রান্সপারেন্সি লগ)') : ssl.data.source}. {L("Browsers cannot read a site's live certificate, so this is the newest publicly logged certificate for the domain.", 'ব্রাউজার সাইটের লাইভ সার্টিফিকেট পড়তে পারে না, তাই এটি ডোমেইনের সর্বশেষ প্রকাশ্যে লগ করা সার্টিফিকেট।')}
               </p>
             </>
           )}

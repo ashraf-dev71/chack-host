@@ -12,7 +12,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import type { DomainDNSData, DnsSecurityItem } from '../types';
-import { pick, type Lang } from '../i18n';
+import { displayDomain, pick, type Lang } from '../i18n';
 
 interface DomainDNSCardProps {
   dnsData: DomainDNSData;
@@ -95,6 +95,7 @@ export function DomainDNSCard({
     (dnsData.srv?.length || 0) +
     (dnsData.caa?.length || 0);
 
+  const unknownTypes = new Set((dnsData.unknownTypes || []).map((x) => x.toUpperCase()));
   const tabs: { id: RecordTab; label: string; count: number }[] = [
     { id: 'all', label: L('All Records', 'সব রেকর্ড'), count: totalRecords },
     { id: 'A', label: L('A (IPv4)', 'A (IPv4)'), count: dnsData.a.length },
@@ -137,9 +138,14 @@ export function DomainDNSCard({
       case 'dmarc-none': return 'DMARC নীতি p=none (শুধু পর্যবেক্ষণ, কার্যকর নয়)।';
       case 'dmarc-pass': return `DMARC আছে, নীতি p=${value}।`;
       case 'dmarc-unknown': return 'DMARC খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা।';
+      case 'spf-unknown': return 'TXT খোঁজ ব্যর্থ হয়েছে — SPF অবস্থা অজানা।';
+      case 'caa-unknown': return 'CAA খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা।';
+      case 'dmarc-partial-pct': return `DMARC আছে, কিন্তু pct=${value} — নীতি শুধু কিছু মেইলে প্রযোজ্য।`;
       case 'dkim-pass': return `সিলেক্টরে DKIM কী পাওয়া গেছে: ${value}।`;
       case 'dkim-missing': return `সাধারণ সিলেক্টরে (${value}) DKIM কী পাওয়া যায়নি। কাস্টম সিলেক্টর থাকতে পারে।`;
       case 'dkim-unknown': return 'DKIM খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা।';
+      case 'dkim-testing': return 'DKIM কী শুধু t=y পরীক্ষামূলক মোডে পাওয়া গেছে — গ্রহণকারী সার্ভার এটিকে প্রোডাকশন সাইনিং হিসেবে ধরবে না।';
+      case 'caa-iodef-only': return 'CAA রেকর্ড আছে, কিন্তু কোনোটিই ইস্যু সীমাবদ্ধ করে না (issue/issuewild নেই — iodef শুধু রিপোর্ট করে) — যেকোনো CA ইস্যু করতে পারে।';
       case 'caa-restricted': return `CAA সার্টিফিকেট ইস্যু সীমাবদ্ধ করেছে: ${value}।`;
       case 'caa-present': return 'CAA রেকর্ড আছে।';
       case 'caa-missing': return 'CAA রেকর্ড নেই — যেকোনো সার্টিফিকেট অথরিটি এই ডোমেইনের জন্য ইস্যু করতে পারে।';
@@ -170,12 +176,15 @@ export function DomainDNSCard({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-mono tracking-tight break-all">
-                {dnsData.domain}
+                {displayDomain(dnsData.domain)}
+                {displayDomain(dnsData.domain) !== dnsData.domain && (
+                  <span className="block text-[11px] font-semibold text-slate-500">{dnsData.domain}</span>
+                )}
               </h2>
               {dnsData.httpStatus?.online && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  {L('Online', 'অনলাইন')}
+                  {L('Responded', 'সাড়া দিয়েছে')}
                 </span>
               )}
             </div>
@@ -199,7 +208,7 @@ export function DomainDNSCard({
           <button
             id="copy-zone-file-btn"
             onClick={handleCopyZoneFile}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+            className="inline-flex min-h-10 items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
             title={L('Copy formatted DNS records', 'সাজানো DNS রেকর্ড কপি করুন')}
           >
             {copiedZone ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
@@ -210,7 +219,7 @@ export function DomainDNSCard({
             href={`https://${dnsData.domain}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors"
+            className="print-link inline-flex min-h-10 items-center gap-1 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors"
           >
             <span>{L('Visit Site', 'সাইটে যান')}</span>
             <ExternalLink className="h-3.5 w-3.5 text-white/80" />
@@ -220,13 +229,26 @@ export function DomainDNSCard({
 
       {/* Record filter tabs */}
       <div role="tablist" aria-label={L('DNS record types', 'DNS রেকর্ডের ধরন')} className="dns-tabs px-4 sm:px-5 pt-3 pb-1 border-b border-slate-100 bg-white flex items-center gap-1 overflow-x-auto">
-        {tabs.map((t) => (
+        {tabs.map((t, tabIdx) => (
           <button
             key={t.id}
             role="tab"
+            data-dns-tab={t.id}
+            tabIndex={activeTab === t.id ? 0 : -1}
             aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id)}
-            className={`px-2.5 py-2 text-xs font-medium rounded-t-lg shrink-0 transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+            onKeyDown={(e) => {
+              let next: number | null = null;
+              if (e.key === 'ArrowRight') next = (tabIdx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') next = (tabIdx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') next = 0;
+              else if (e.key === 'End') next = tabs.length - 1;
+              if (next === null) return;
+              e.preventDefault();
+              setActiveTab(tabs[next].id);
+              document.querySelector<HTMLElement>(`[data-dns-tab="${tabs[next].id}"]`)?.focus();
+            }}
+            className={`px-2.5 min-h-10 text-xs font-medium rounded-t-lg shrink-0 transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
               activeTab === t.id
                 ? 'border-blue-600 text-blue-600 font-bold bg-blue-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -234,9 +256,9 @@ export function DomainDNSCard({
           >
             <span>{t.label}</span>
             <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-              activeTab === t.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-500'
+              activeTab === t.id ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'
             }`}>
-              {t.count}
+              {(t.id !== 'all' && unknownTypes.has(t.id)) || (t.id === 'all' && totalRecords === 0 && unknownTypes.size > 0) ? '?' : t.count}
             </span>
           </button>
         ))}
@@ -246,14 +268,18 @@ export function DomainDNSCard({
       {/* Records table/grid */}
       <div className="p-5 sm:p-6 space-y-4">
         {totalRecords === 0 ? (
-          <div className="py-8 text-center text-slate-500 text-xs">
-            {L('No DNS records could be discovered for', 'কোনো DNS রেকর্ড পাওয়া যায়নি:')} {dnsData.domain}.
+          <div className="py-8 text-center text-slate-600 text-xs">
+            {unknownTypes.size > 0
+              ? <>{L('DNS record lookup failed for', 'DNS রেকর্ড খোঁজ ব্যর্থ হয়েছে:')} {displayDomain(dnsData.domain)} — {L('status unknown, not “no records”. Failed types:', 'অবস্থা অজানা, “রেকর্ড নেই” নয়। ব্যর্থ ধরন:')} {[...unknownTypes].join(', ')}. {L('Re-run the lookup to retry.', 'আবার খুঁজে চেষ্টা করুন।')}</>
+              : <>{L('No DNS records could be discovered for', 'কোনো DNS রেকর্ড পাওয়া যায়নি:')} {displayDomain(dnsData.domain)}.</>}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3">
             {activeTab !== 'all' && (tabs.find((t) => t.id === activeTab)?.count || 0) === 0 && (
-              <div className="py-8 text-center text-slate-500 text-xs">
-                {L(`No ${activeTab} records for`, `${activeTab} রেকর্ড নেই:`)} {dnsData.domain}.
+              <div className="py-8 text-center text-slate-600 text-xs">
+                {unknownTypes.has(activeTab)
+                  ? L(`${activeTab} lookup failed — status unknown, not "no records".`, `${activeTab} খোঁজ ব্যর্থ হয়েছে — অবস্থা অজানা, "রেকর্ড নেই" নয়।`)
+                  : <>{L(`No ${activeTab} records for`, `${activeTab} রেকর্ড নেই:`)} {displayDomain(dnsData.domain)}.</>}
               </div>
             )}
             {/* A Records */}
@@ -280,7 +306,7 @@ export function DomainDNSCard({
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => handleCopy(ip, `a-${idx}`)}
-                          className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                          className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                           title={L('Copy IP', 'IP কপি করুন')} aria-label={L('Copy IP', 'IP কপি করুন')}
                         >
                           {copiedKey === `a-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -317,7 +343,7 @@ export function DomainDNSCard({
                       <span>{ip}</span>
                       <button
                         onClick={() => handleCopy(ip, `aaaa-${idx}`)}
-                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
                         title={L('Copy IPv6', 'IPv6 কপি করুন')} aria-label={L('Copy IPv6', 'IPv6 কপি করুন')}
                       >
                         {copiedKey === `aaaa-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -356,7 +382,7 @@ export function DomainDNSCard({
                       </div>
                       <button
                         onClick={() => handleCopy(m.host, `mx-${idx}`)}
-                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                         title={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')} aria-label={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')}
                       >
                         {copiedKey === `mx-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -386,7 +412,7 @@ export function DomainDNSCard({
                       </div>
                       <button
                         onClick={() => handleCopy(ns, `ns-${idx}`)}
-                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                         title={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')} aria-label={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')}
                       >
                         {copiedKey === `ns-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -410,10 +436,10 @@ export function DomainDNSCard({
                       key={idx}
                       className="p-3 rounded-xl bg-slate-50 hover:bg-slate-100/80 border border-slate-200/80 flex items-start justify-between gap-3 text-xs font-mono text-slate-700 break-all"
                     >
-                      <span>"{txt}"</span>
+                      <span>{txt}</span>
                       <button
                         onClick={() => handleCopy(txt, `txt-${idx}`)}
-                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0 mt-0.5"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0 mt-0.5"
                         title={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')} aria-label={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')}
                       >
                         {copiedKey === `txt-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -440,7 +466,7 @@ export function DomainDNSCard({
                       <span>{alias}</span>
                       <button
                         onClick={() => handleCopy(alias, `cname-${idx}`)}
-                        className="p-1.5 rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
+                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
                         title={L('Copy alias', 'অ্যালিয়াস কপি করুন')} aria-label={L('Copy alias', 'অ্যালিয়াস কপি করুন')}
                       >
                         {copiedKey === `cname-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -461,7 +487,7 @@ export function DomainDNSCard({
                 {dnsData.soa!.map((r, idx) => (
                   <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs font-mono text-slate-700 break-all">
                     <div>{L('Primary NS', 'প্রধান NS')}: <b>{r.mname}</b> · {L('Admin', 'অ্যাডমিন')}: {r.rname}</div>
-                    <div className="text-slate-500 mt-1">Serial {r.serial ?? '—'} · Refresh {r.refresh ?? '—'}s · Retry {r.retry ?? '—'}s · Expire {r.expire ?? '—'}s · Minimum TTL {r.minimum ?? '—'}s</div>
+                    <div className="text-slate-500 mt-1">{L('Serial', 'সিরিয়াল')} {r.serial ?? '—'} · {L('Refresh', 'রিফ্রেশ')} {r.refresh ?? '—'}{L('s', 'সে.')} · {L('Retry', 'আবার চেষ্টা')} {r.retry ?? '—'}{L('s', 'সে.')} · {L('Expire', 'মেয়াদ')} {r.expire ?? '—'}{L('s', 'সে.')} · {L('Minimum TTL', 'সর্বনিম্ন TTL')} {r.minimum ?? '—'}{L('s', 'সে.')}</div>
                   </div>
                 ))}
               </div>
@@ -516,11 +542,11 @@ export function DomainDNSCard({
                     <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                       item.status === 'pass'
                         ? 'bg-emerald-100 text-emerald-800'
-                        : item.status === 'warn' || item.status === 'unknown'
+                        : item.status === 'warn' || item.status === 'unknown' || item.detailKey === 'dkim-testing' || (item.status as string) === 'incomplete'
                           ? 'bg-amber-100 text-amber-800'
                           : 'bg-rose-100 text-rose-800'
                     }`}>
-                      {item.status === 'pass' ? L('Pass', 'পাস') : item.status === 'warn' ? L('Warning', 'সতর্কতা') : item.status === 'unknown' ? L('Unknown', 'অজানা') : L('Missing', 'নেই')}
+                      {item.detailKey === 'dkim-testing' ? L('Testing only', 'শুধু পরীক্ষামূলক') : (item.status as string) === 'incomplete' ? L('Incomplete', 'অসম্পূর্ণ') : item.status === 'pass' ? L('Pass', 'পাস') : item.status === 'warn' ? L('Warning', 'সতর্কতা') : item.status === 'unknown' ? L('Unknown', 'অজানা') : L('Missing', 'নেই')}
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">{securityDetail(item)}</p>

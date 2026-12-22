@@ -2,7 +2,7 @@ import type { DnsSecurityData, RdapInfo, SslInfo } from '../types';
 import {
   isValidIpv6,
   parseCaaRecord,
-  parseDkimRecord,
+  parseDkimRecordInfo,
   parseDmarc,
   parseRdapDomain,
   parseRdapIp,
@@ -33,20 +33,76 @@ export async function fetchWithTimeout(
   externalSignal?: AbortSignal,
 ): Promise<Response> {
   const controller = new AbortController();
-  // Keep the timer armed after headers arrive so a stalled response body
-  // (res.json()/res.text()) also times out instead of hanging the card.
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const onExternalAbort = () => controller.abort();
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort();
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-  }
-  try {
-    return await fetch(url, { ...init, signal: controller.signal });
-  } finally {
+  let settled = false;
+  const cleanup = () => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
+  };
+  // The timer covers headers AND body: a stalled res.json()/res.text()
+  // must time out instead of hanging the card forever. Timeout surfaces
+  // as TimeoutError, distinct from a caller-initiated AbortError.
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException(`Request timed out after ${timeoutMs}ms`, 'TimeoutError'));
+  }, timeoutMs);
+  const onExternalAbort = () => controller.abort(
+    externalSignal?.reason ?? new DOMException('Aborted', 'AbortError'),
+  );
+  if (externalSignal) {
+    if (externalSignal.aborted) onExternalAbort();
+    else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, signal: controller.signal });
+  } catch (e) {
+    cleanup();
+    throw e;
+  }
+  // Race every body reader against the abort signal (the underlying fetch
+  // signal also tears the stream down). Cleanup runs when the body is
+  // consumed, errors, or the timeout fires — whichever comes first.
+  const abortPromise = new Promise<never>((_resolve, reject) => {
+    if (controller.signal.aborted) reject(controller.signal.reason);
+    else controller.signal.addEventListener('abort', () => {
+      cleanup();
+      reject(controller.signal.reason);
+    }, { once: true });
+  });
+  abortPromise.catch(() => {}); // never an unhandled rejection
+  for (const method of ['json', 'text', 'arrayBuffer', 'blob', 'formData'] as const) {
+    const original = (res as any)[method];
+    if (typeof original !== 'function') continue;
+    try {
+      (res as any)[method] = async (...args: any[]) => {
+        try {
+          return await Promise.race([original.apply(res, args), abortPromise]);
+        } finally {
+          cleanup();
+        }
+      };
+    } catch { /* non-writable mock/response — fetch signal still applies */ }
+  }
+  return res;
+}
+
+/** True only when the CALLER cancelled — a fetchWithTimeout timeout also
+ *  surfaces as an abort and must go through retry/fallback, not be
+ *  swallowed as "user cancelled" (that left WHOIS skeletons forever). */
+export const isCallerAbort = (signal?: AbortSignal): boolean => Boolean(signal?.aborted);
+
+/** Improvement: identical concurrent requests (dashboard + compare +
+ *  bulk asking for the same SSL/subdomain data) share one network run. */
+const inFlight = new Map<string, Promise<any>>();
+export function dedupeInFlight<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const existing = inFlight.get(key);
+  if (existing) return existing as Promise<T>;
+  const promise = run().finally(() => {
+    if (inFlight.get(key) === promise) inFlight.delete(key);
+  });
+  inFlight.set(key, promise);
+  return promise;
 }
 
 /* ---------- WHOIS via RDAP, resilient ----------
@@ -66,11 +122,13 @@ export class RdapError extends Error {
 
 const rdapBootstrapCache = new Map<string, Promise<any[]>>();
 
-function fetchRdapBootstrap(kind: 'dns' | 'ipv4' | 'ipv6', signal?: AbortSignal): Promise<any[]> {
+function fetchRdapBootstrap(kind: 'dns' | 'ipv4' | 'ipv6'): Promise<any[]> {
   let cached = rdapBootstrapCache.get(kind);
   if (!cached) {
+    // No caller signal here: the cached promise is shared, so one caller
+    // cancelling must not fail every other caller waiting on it.
     cached = (async () => {
-      const res = await fetchWithTimeout(`https://data.iana.org/rdap/${kind}.json`, 8000, undefined, signal);
+      const res = await fetchWithTimeout(`https://data.iana.org/rdap/${kind}.json`, 8000);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return Array.isArray(data?.services) ? data.services : [];
@@ -81,6 +139,19 @@ function fetchRdapBootstrap(kind: 'dns' | 'ipv4' | 'ipv6', signal?: AbortSignal)
     rdapBootstrapCache.set(kind, cached);
   }
   return cached;
+}
+
+/** Await a shared promise, but let this caller stop waiting on abort
+ *  without cancelling the shared work for anyone else. */
+function withCallerAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }),
+  ]);
 }
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -112,13 +183,19 @@ async function fetchRdapFrom(url: string, query: string, isIP: boolean, signal?:
 export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSignal): Promise<RdapInfo> {
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const path = isIP ? 'ip' : 'domain';
-  const primaryUrl = `https://rdap.org/${path}/${encodeURIComponent(query)}`;
+  // IPv6 colons stay literal in the path — encodeURIComponent turns them
+  // into %3A and rdap.org answers HTTP 400, so WHOIS could never load
+  // for an IPv6 target and Retry could never succeed.
+  const encodedQuery = isIP && query.includes(':')
+    ? query.toLowerCase()
+    : encodeURIComponent(query);
+  const primaryUrl = `https://rdap.org/${path}/${encodedQuery}`;
   let lastErr: any;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       return await fetchRdapFrom(primaryUrl, query, isIP, signal);
     } catch (e: any) {
-      if (signal?.aborted || e?.name === 'AbortError') throw e;
+      if (isCallerAbort(signal)) throw e;
       if (e instanceof RdapError && e.code !== 'unreachable') throw e;
       lastErr = e; // network failure / timeout / 429 / 5xx: retry once
       if (attempt === 0) await abortableSleep(700, signal);
@@ -127,11 +204,11 @@ export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSign
   // Fallback: IANA bootstrap → registry RDAP directly.
   try {
     const kind = !isIP ? 'dns' : query.includes(':') ? 'ipv6' : 'ipv4';
-    const services = await fetchRdapBootstrap(kind, signal);
+    const services = await withCallerAbort(fetchRdapBootstrap(kind), signal);
     const base = rdapBootstrapBase(services, query, isIP);
-    if (base) return await fetchRdapFrom(`${base}${path}/${encodeURIComponent(query)}`, query, isIP, signal);
+    if (base) return await fetchRdapFrom(`${base}${path}/${encodedQuery}`, query, isIP, signal);
   } catch (e: any) {
-    if (signal?.aborted || e?.name === 'AbortError') throw e;
+    if (isCallerAbort(signal)) throw e;
     if (e instanceof RdapError && e.code === 'not-found') throw e;
     lastErr = e;
   }
@@ -144,32 +221,39 @@ export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSign
  * Browsers cannot read a site's live certificate, so this shows the newest
  * publicly logged certificate for the domain instead.
  */
-export async function fetchSslInfo(domain: string): Promise<SslInfo> {
-  // Primary: Cert Spotter issuances API (CORS-enabled, rate-limited when unauthenticated)
-  try {
-    const data = await fetchCertSpotterIssuances(domain);
-    const cert = selectSslCert(data, domain);
-    if (cert) return cert;
-    throw new Error('empty');
-  } catch (primaryErr: any) {
-    // Fallback: crt.sh (CORS-enabled, can be slow)
-    try {
+export function fetchSslInfo(domain: string): Promise<SslInfo> {
+  return dedupeInFlight(`ssl:${domain.toLowerCase()}`, () => fetchSslInfoInner(domain));
+}
+
+async function fetchSslInfoInner(domain: string): Promise<SslInfo> {
+  // Both CT sources in parallel (was 12s + 15s sequential worst case).
+  const [spotter, crt] = await Promise.allSettled([
+    (async () => selectSslCert(await fetchCertSpotterIssuances(domain), domain))(),
+    (async () => {
       const res = await fetchWithTimeout(
         `https://crt.sh/?q=${encodeURIComponent(domain)}&output=json`,
-        15000,
+        12000,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const cert = selectCrtShCert(Array.isArray(data) ? data : [], domain);
-      if (cert) return cert;
-      throw new Error('empty');
-    } catch {
-      if (primaryErr?.message === 'rate-limited') {
-        throw new Error('Certificate lookup is rate-limited right now — try again in a minute.');
-      }
-      throw new Error('No certificate found in public CT logs for this domain.');
-    }
+      return selectCrtShCert(Array.isArray(data) ? data : [], domain);
+    })(),
+  ]);
+  if (spotter.status === 'fulfilled' && spotter.value) return spotter.value;
+  if (crt.status === 'fulfilled' && crt.value) return crt.value;
+  const spotterEmpty = spotter.status === 'fulfilled';
+  const crtEmpty = crt.status === 'fulfilled';
+  // "No certificate" is only honest when a source actually answered empty
+  // AND the other did not fail. Any failure with no cert = unknown.
+  if (spotterEmpty && crtEmpty) {
+    throw new Error('No certificate found in public CT logs for this domain.');
   }
+  const rateLimited =
+    (spotter.status === 'rejected' && spotter.reason?.message === 'rate-limited');
+  if (rateLimited) {
+    throw new Error('Certificate status unknown — CT lookup is rate-limited right now, try again in a minute.');
+  }
+  throw new Error('Certificate status unknown — certificate-transparency lookup failed. Please retry.');
 }
 
 async function fetchTxtRecords(name: string): Promise<string[] | null> {
@@ -193,9 +277,12 @@ async function fetchTxtRecords(name: string): Promise<string[] | null> {
 /** SPF + DMARC + DKIM (common selectors) + CAA summary for a domain. */
 export async function fetchDnsSecurity(
   domain: string,
-  txtRecords: string[],
-  caaRaw: string[],
+  txtRecords: string[] | null,
+  caaRaw: string[] | null,
+  opts: { spfKnown?: boolean; caaKnown?: boolean } = {},
 ): Promise<DnsSecurityData> {
+  const spfKnown = opts.spfKnown ?? txtRecords !== null;
+  const caaKnown = opts.caaKnown ?? caaRaw !== null;
   const [dmarcTxt, ...dkimResults] = await Promise.all([
     fetchTxtRecords(`_dmarc.${domain}`),
     ...DKIM_SELECTORS.map(async (selector) => {
@@ -203,44 +290,59 @@ export async function fetchDnsSecurity(
       return {
         selector,
         known: records !== null,
-        record: records ? parseDkimRecord(records) : null,
+        info: records ? parseDkimRecordInfo(records) : null,
       };
     }),
   ]);
 
-  const found = dkimResults.filter((r) => r.record);
-  const dkimKnown = dkimResults.some((r) => r.known);
-  const caa = caaRaw.map(parseCaaRecord);
-  const issue = caa.find((c) => c.tag === 'issue');
+  const found = dkimResults.filter((r) => r.info?.record);
+  const testing = dkimResults.filter((r) => !r.info?.record && r.info?.testingRecord);
+  // "Missing" needs every selector answered; partial failure = unknown.
+  const dkimKnown = dkimResults.every((r) => r.known);
+  const caa = (caaRaw || []).map(parseCaaRecord);
+  const issue = caa.find((c) => c.tag === 'issue' || c.tag === 'issuewild');
+  const iodefOnly = caa.length > 0 && !issue;
 
   return {
-    spf: parseSpf(txtRecords),
+    spfKnown,
+    caaKnown,
+    spf: spfKnown
+      ? parseSpf(txtRecords || [])
+      : { status: 'unknown', detail: 'TXT lookup failed — SPF status unknown.', detailKey: 'spf-unknown' },
     dmarc: dmarcTxt === null
       ? { status: 'unknown', detail: 'DMARC lookup failed — status unknown.', detailKey: 'dmarc-unknown' }
       : parseDmarc(dmarcTxt),
     dkim: {
       status: found.length > 0 ? 'pass' : dkimKnown ? 'missing' : 'unknown',
-      record: found[0]?.record || undefined,
+      record: found[0]?.info?.record || undefined,
       detail:
         found.length > 0
           ? `DKIM key found for selector(s): ${found.map((f) => f.selector).join(', ')}.`
-          : dkimKnown
-            ? `No DKIM key found for common selectors (${DKIM_SELECTORS.join(', ')}). A custom selector may still exist.`
-            : 'DKIM lookup failed — status unknown.',
-      detailKey: found.length > 0 ? 'dkim-pass' : dkimKnown ? 'dkim-missing' : 'dkim-unknown',
+          : testing.length > 0
+            ? `DKIM key found only in t=y testing mode for selector(s): ${testing.map((f) => f.selector).join(', ')} — receivers must not treat it as production signing.`
+            : dkimKnown
+              ? `No DKIM key found for common selectors (${DKIM_SELECTORS.join(', ')}). A custom selector may still exist.`
+              : 'DKIM lookup failed — status unknown.',
+      detailKey: found.length > 0 ? 'dkim-pass' : testing.length > 0 ? 'dkim-testing' : dkimKnown ? 'dkim-missing' : 'dkim-unknown',
       detailValue: found.length > 0 ? found.map((f) => f.selector).join(', ') : DKIM_SELECTORS.join(', '),
       selectorsChecked: DKIM_SELECTORS,
       foundSelectors: found.map((f) => f.selector),
     },
-    caa:
-      caa.length > 0
+    caa: !caaKnown
+      ? {
+          status: 'unknown',
+          detail: 'CAA lookup failed — status unknown.',
+          detailKey: 'caa-unknown',
+        }
+      : caa.length > 0
         ? {
-            status: 'pass',
-            record: caaRaw.join(' | '),
+            // iodef-only (or other non-issue tags) restricts nothing.
+            status: iodefOnly ? 'warn' : 'pass',
+            record: (caaRaw || []).join(' | '),
             detail: issue
               ? `CAA restricts certificate issuance to: ${issue.value}.`
-              : 'CAA records present.',
-            detailKey: issue ? 'caa-restricted' : 'caa-present',
+              : 'CAA records present but none restrict issuance (no issue/issuewild — iodef only reports) — any CA may still issue.',
+            detailKey: issue ? 'caa-restricted' : 'caa-iodef-only',
             detailValue: issue?.value,
           }
         : {
@@ -333,19 +435,22 @@ export function fetchCertSpotterIssuances(domain: string): Promise<any[]> {
   return promise;
 }
 
-export async function fetchSubdomains(domain: string): Promise<string[]> {
-  try {
-    const issuances = await fetchCertSpotterIssuances(domain);
-    const names = issuances.flatMap((i: any) => (Array.isArray(i?.dns_names) ? i.dns_names : []));
-    const found = extractSubdomains(names, domain);
-    if (found.length > 0) return found;
-    throw new Error('empty'); // crt.sh may still have names
-  } catch (primaryErr: any) {
-    // crt.sh fallback (CORS-enabled, can be slow)
-    try {
+export function fetchSubdomains(domain: string): Promise<string[]> {
+  return dedupeInFlight(`subdomains:${domain.toLowerCase()}`, () => fetchSubdomainsInner(domain));
+}
+
+async function fetchSubdomainsInner(domain: string): Promise<string[]> {
+  // Both CT sources in parallel (was 12s + 20s sequential); union results.
+  const [spotter, crt] = await Promise.allSettled([
+    (async () => {
+      const issuances = await fetchCertSpotterIssuances(domain);
+      const names = issuances.flatMap((i: any) => (Array.isArray(i?.dns_names) ? i.dns_names : []));
+      return extractSubdomains(names, domain);
+    })(),
+    (async () => {
       const res = await fetchWithTimeout(
         `https://crt.sh/?q=${encodeURIComponent(`%.${domain}`)}&output=json`,
-        20000,
+        15000,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -353,36 +458,59 @@ export async function fetchSubdomains(domain: string): Promise<string[]> {
         String(e?.name_value || '').split('\n'),
       );
       return extractSubdomains(names, domain);
-    } catch {
-      if (primaryErr?.message === 'empty') return [];
-      if (primaryErr?.message === 'rate-limited') {
-        throw new Error('CT lookup is rate-limited right now — try again in a minute.');
-      }
-      throw new Error('Could not load certificate-transparency data for this domain.');
-    }
+    })(),
+  ]);
+  const found = new Set<string>();
+  if (spotter.status === 'fulfilled') spotter.value.forEach((n) => found.add(n));
+  if (crt.status === 'fulfilled') crt.value.forEach((n) => found.add(n));
+  if (found.size > 0) return [...found].sort();
+  // Empty is only honest when BOTH sources answered. Empty + failure is
+  // unknown, never "No subdomains found".
+  if (spotter.status === 'fulfilled' && crt.status === 'fulfilled') return [];
+  if (spotter.status === 'rejected' && spotter.reason?.message === 'rate-limited' &&
+      crt.status === 'rejected') {
+    throw new Error('Subdomain status unknown — CT lookup is rate-limited right now, try again in a minute.');
   }
+  throw new Error('Subdomain status unknown — certificate-transparency lookup failed. Please retry.');
 }
 
 /* ---------- Visitor IPv4 / IPv6 ---------- */
-export async function fetchVisitorIps(): Promise<{ ipv4: string | null; ipv6: string | null }> {
-  const get = async (url: string, family: 4 | 6): Promise<string | null> => {
+export interface VisitorIps {
+  ipv4: string | null;
+  ipv6: string | null;
+  /** false = the check itself failed (unknown), true = definitive answer.
+   *  "IPv4-only" may only be claimed when ipv6Known is true. */
+  ipv4Known: boolean;
+  ipv6Known: boolean;
+}
+
+export function fetchVisitorIps(): Promise<VisitorIps> {
+  return dedupeInFlight('visitor-ips', fetchVisitorIpsInner);
+}
+
+async function fetchVisitorIpsInner(): Promise<VisitorIps> {
+  const get = async (
+    url: string, family: 4 | 6,
+  ): Promise<{ ip: string | null; known: boolean }> => {
     try {
       const res = await fetchWithTimeout(url, 6000);
-      if (!res.ok) return null;
+      if (!res.ok) return { ip: null, known: false };
       const data = await res.json();
-      if (typeof data?.ip !== 'string') return null;
+      if (typeof data?.ip !== 'string') return { ip: null, known: false };
       const ip = data.ip.trim();
       const valid = family === 4
         ? /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(ip)
-        : isValidIpv6(ip.toLowerCase());
-      return valid ? ip : null;
+        : isValidIpv6(ip);
+      return valid ? { ip, known: true } : { ip: null, known: false };
     } catch {
-      return null;
+      // Network failure / no such address family — indistinguishable from
+      // the browser, so it is unknown, never "IPv4-only" / "no leak".
+      return { ip: null, known: false };
     }
   };
-  const [ipv4, ipv6] = await Promise.all([
+  const [v4, v6] = await Promise.all([
     get('https://api4.ipify.org?format=json', 4),
     get('https://api6.ipify.org?format=json', 6),
   ]);
-  return { ipv4, ipv6 };
+  return { ipv4: v4.ip, ipv6: v6.ip, ipv4Known: v4.known, ipv6Known: v6.known };
 }

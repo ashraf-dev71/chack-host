@@ -18,8 +18,8 @@ import {
 import { pick, type Lang } from '../i18n';
 
 interface InteractiveMapProps {
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   locationLabel: string;
   ip: string;
   country: string;
@@ -106,8 +106,8 @@ export function InteractiveMap({
   const [copyFailed, setCopyFailed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const lat = Number(latitude);
-  const lng = Number(longitude);
+  const lat = latitude === null || latitude === undefined ? NaN : Number(latitude);
+  const lng = longitude === null || longitude === undefined ? NaN : Number(longitude);
   const hasValidCoords = Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
 
   const createPinIcon = useCallback(() => L.divIcon({
@@ -136,7 +136,7 @@ export function InteractiveMap({
     const targetTitle = safeDomain ? `${safeDomain} (${safeCity || 'Host'})` : (safeCity || 'Location');
     const gmapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
     return `
-      <div style="font-family: inherit; font-size: 13px; line-height: 1.5; color: inherit; width: min(220px, calc(100vw - 72px)); box-sizing: border-box; overflow-wrap: anywhere;">
+      <div style="font-family: inherit; font-size: 13px; line-height: 1.5; color: inherit; width: min(190px, calc(100vw - 148px)); box-sizing: border-box; overflow-wrap: anywhere;">
         <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;"><span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #2563eb;"></span><strong style="color: #2563eb; font-size: 14px; font-weight: 700;">${targetTitle}</strong></div>
         <div style="opacity: .75; font-weight: 500; font-size: 12px; margin-bottom: 6px;">${safeCity ? `${safeCity}, ` : ''}${safeCountry}</div>
         <div style="background: rgba(100,116,139,.12); border: 1px solid rgba(100,116,139,.35); border-radius: 8px; padding: 6px 8px; font-family: monospace; font-size: 11px; color: #475569; display: flex; flex-direction: column; gap: 3px;"><div><span style="opacity:.7">IP:</span> <b>${safeIp}</b></div><div><span style="opacity:.7">${lang === 'bn' ? 'স্থানাঙ্ক' : 'Coords'}:</span> ${lat.toFixed(5)}, ${lng.toFixed(5)}</div></div>
@@ -181,8 +181,21 @@ export function InteractiveMap({
 
       tileLayerRef.current = tileLayer;
 
-      const marker = L.marker([lat, lng], { icon: createPinIcon() }).addTo(map);
-      marker.bindPopup(createPopupContent(), { maxWidth: Math.min(260, Math.max(200, window.innerWidth - 48)), autoPanPadding: [24, 24], keepInView: true });
+      const marker = L.marker([lat, lng], {
+        icon: createPinIcon(),
+        title: `${city || Tx('Location', 'অবস্থান')}, ${country} — ${ip}`,
+        alt: `${city || Tx('Location', 'অবস্থান')}, ${country}`,
+      }).addTo(map);
+      marker.bindPopup(createPopupContent(), {
+        // 320px: content 172 + margins = ~198 total, fits map + zoom column.
+        maxWidth: Math.min(220, Math.max(150, window.innerWidth - 124)),
+        minWidth: 140,
+        autoPanPaddingTopLeft: [56, 16],
+        autoPanPaddingBottomRight: [24, 56],
+        keepInView: true,
+      });
+      const markerEl = marker.getElement();
+      markerEl?.setAttribute('aria-label', Tx(`Map pin: ${city || 'Location'}, ${country}, ${ip}. Press Enter for details.`, `ম্যাপ পিন: ${city || 'অবস্থান'}, ${country}, ${ip}। বিস্তারিত দেখতে Enter চাপুন।`));
 
       markerRef.current = marker;
       mapInstanceRef.current = map;
@@ -195,6 +208,16 @@ export function InteractiveMap({
         markerRef.current.setLatLng([lat, lng]);
         markerRef.current.setIcon(createPinIcon());
         markerRef.current.setPopupContent(createPopupContent());
+        const popup = markerRef.current.getPopup();
+        if (popup) {
+          popup.options.maxWidth = Math.min(220, Math.max(150, window.innerWidth - 124));
+          popup.options.autoPanPaddingTopLeft = [56, 16];
+          popup.options.autoPanPaddingBottomRight = [24, 56];
+          popup.update();
+        }
+        const markerEl = markerRef.current.getElement();
+        markerEl?.setAttribute('aria-label', Tx(`Map pin: ${city || 'Location'}, ${country}, ${ip}. Press Enter for details.`, `ম্যাপ পিন: ${city || 'অবস্থান'}, ${country}, ${ip}। বিস্তারিত দেখতে Enter চাপুন।`));
+        if (markerEl) markerEl.title = `${city || Tx('Location', 'অবস্থান')}, ${country} — ${ip}`;
       }
     }
 
@@ -220,7 +243,7 @@ export function InteractiveMap({
         resizeObserver.disconnect();
       }
     };
-  }, [mapMode, lat, lng, hasValidCoords, createPinIcon, createPopupContent]);
+  }, [mapMode, lat, lng, hasValidCoords, createPinIcon, createPopupContent, city, country, ip, lang]);
 
   // Handle tile switch
   useEffect(() => {
@@ -334,22 +357,22 @@ export function InteractiveMap({
       className={`relative rounded-2xl bg-white border border-slate-200/80 overflow-hidden shadow-sm flex flex-col transition-all hover:shadow-md ${isFullscreen ? 'fixed inset-0 z-50 rounded-none h-screen w-screen border-none' : ''}`}
     >
       {/* Header bar of the map */}
-      <div className="p-3 sm:p-5 border-b border-slate-200/80 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-500/20">
+      <div className="relative z-30 p-3 sm:p-5 border-b border-slate-200/80 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0 flex-1 basis-56">
+          <div className="p-2.5 rounded-xl bg-blue-600 text-white shadow-sm shadow-blue-500/20 shrink-0">
             <MapPin className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-800 flex items-center gap-2">
+            <h3 className="text-sm sm:text-base font-bold text-slate-800 flex flex-wrap items-center gap-2 min-w-0">
               <span>{Tx('Geolocation & IP Map', 'জিওলোকেশন ও IP ম্যাপ')}</span>
-              <span className="text-xs font-normal text-slate-500 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200">
+              <span className="text-xs font-normal text-slate-600 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 max-w-full break-words">
                 {locationLabel}
               </span>
             </h3>
-            <p className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
-              <span>{Tx('Pinpointed coordinates via OpenStreetMap & Google Maps', 'OpenStreetMap ও Google Maps দিয়ে নির্দিষ্ট স্থানাঙ্ক')}</span>
+            <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 min-w-0">
+              <span>{hasValidCoords ? Tx('Pinpointed coordinates via OpenStreetMap & Google Maps', 'OpenStreetMap ও Google Maps দিয়ে নির্দিষ্ট স্থানাঙ্ক') : Tx('Coordinates not reported — map unavailable for this result', 'স্থানাঙ্ক জানানো হয়নি — এই ফলের জন্য ম্যাপ পাওয়া যাচ্ছে না')}</span>
               {domain && (
-                <span className="inline-flex items-center gap-1 font-mono text-blue-600 font-semibold">
+                <span className="inline-flex items-center gap-1 font-mono text-blue-700 font-semibold break-all min-w-0">
                   &bull; {domain}
                 </span>
               )}
@@ -358,17 +381,17 @@ export function InteractiveMap({
         </div>
 
         {/* Controls & external map links */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center p-1 bg-slate-200/70 rounded-xl text-xs font-semibold text-slate-600">
+        <div className="relative flex items-center gap-2 flex-wrap min-w-0">
+          {hasValidCoords && <div className="flex items-center p-1 bg-slate-200/70 rounded-xl text-xs font-semibold text-slate-600">
             <button onClick={() => setMapMode('leaflet')} className={`px-2.5 min-h-10 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${mapMode === 'leaflet' ? 'bg-white text-blue-700 shadow-xs font-bold' : 'hover:text-slate-900'}`}>
-              <MapIcon className="h-3.5 w-3.5" /><span>{Tx('Interactive Map', 'ইন্টার‌্যাক্টিভ ম্যাপ')}</span>
+              <MapIcon className="h-3.5 w-3.5" /><span>{Tx('Interactive Map', 'ইন্টারঅ্যাক্টিভ ম্যাপ')}</span>
             </button>
             <button onClick={() => setMapMode('google')} className={`px-2.5 min-h-10 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${mapMode === 'google' ? 'bg-white text-blue-700 shadow-xs font-bold' : 'hover:text-slate-900'}`}>
               <Globe2 className="h-3.5 w-3.5" /><span>{Tx('Google Maps View', 'Google Maps ভিউ')}</span>
             </button>
-          </div>
+          </div>}
           {/* Layer switcher menu */}
-          {mapMode === 'leaflet' && <div className="relative">
+          {hasValidCoords && mapMode === 'leaflet' && <div>
             <button
               id="map-layers-btn"
               onClick={() => setIsLayerMenuOpen(!isLayerMenuOpen)}
@@ -380,8 +403,8 @@ export function InteractiveMap({
             </button>
 
             {isLayerMenuOpen && (
-              <div id="map-layers-menu" role="menu" className="absolute left-0 sm:left-auto sm:right-0 mt-1.5 w-[min(15rem,calc(100vw-2.5rem))] max-h-[70dvh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-xl z-40 py-1.5 text-xs">
-                <div className="px-3 py-1.5 font-bold text-slate-400 uppercase tracking-wider text-[10px] border-b border-slate-100">{Tx('Open Source & Satellite Maps', 'ওপেন সোর্স ও স্যাটেলাইট ম্যাপ')}</div>
+              <div id="map-layers-menu" role="menu" className="absolute right-0 top-[calc(100%+6px)] w-[min(15rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] max-h-[70dvh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-xl z-40 py-1.5 text-xs">
+                <div className="px-3 py-1.5 font-bold text-slate-600 uppercase tracking-wider text-[10px] border-b border-slate-100">{Tx('Open Source & Satellite Maps', 'ওপেন সোর্স ও স্যাটেলাইট ম্যাপ')}</div>
                 {(Object.keys(TILE_LAYERS) as TileSource[]).map((key) => (
                   <button
                     key={key}
@@ -414,9 +437,9 @@ export function InteractiveMap({
             </button>
           )}
 
-          <button onClick={toggleFullscreen} className="h-10 w-10 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer" title={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')} aria-label={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')}>
+          {hasValidCoords && <button onClick={toggleFullscreen} className="h-10 w-10 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer" title={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')} aria-label={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')}>
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-          </button>
+          </button>}
 
           {/* Recenter button (Leaflet only; Google iframe cannot be recentred) */}
           {hasValidCoords && mapMode === 'leaflet' && (
@@ -437,7 +460,7 @@ export function InteractiveMap({
               href={googleMapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
+              className="print-link hidden sm:inline-flex min-h-10 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
             >
               <span>Google Maps</span>
               <ExternalLink className="h-3 w-3 text-slate-400" />
@@ -451,7 +474,7 @@ export function InteractiveMap({
               href={osmUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="hidden md:flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
+              className="print-link hidden md:inline-flex min-h-10 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
             >
               <span>OSM</span>
               <ExternalLink className="h-3 w-3 text-slate-400" />
@@ -467,21 +490,21 @@ export function InteractiveMap({
             {mapMode === 'leaflet' ? <div ref={mapContainerRef} className="absolute inset-0 z-0 h-full w-full" /> : <iframe title={Tx('Google Maps Location View', 'Google Maps অবস্থান ভিউ')} src={googleEmbedUrl} className="absolute inset-0 z-0 h-full w-full border-0" loading="lazy" allowFullScreen />}
 
             {mapMode === 'leaflet' && <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 bg-white/90 backdrop-blur-md p-1 rounded-xl border border-slate-200/90 shadow-md">
-              <button onClick={handleZoomIn} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom in', 'জুম ইন')} aria-label={Tx('Zoom in', 'জুম ইন')}><ZoomIn className="h-4 w-4" /></button>
-              <button onClick={handleZoomOut} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom out', 'জুম আউট')} aria-label={Tx('Zoom out', 'জুম আউট')}><ZoomOut className="h-4 w-4" /></button>
+              <button onClick={handleZoomIn} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom in', 'জুম ইন')} aria-label={Tx('Zoom in', 'জুম ইন')}><ZoomIn className="h-4 w-4" /></button>
+              <button onClick={handleZoomOut} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom out', 'জুম আউট')} aria-label={Tx('Zoom out', 'জুম আউট')}><ZoomOut className="h-4 w-4" /></button>
               <div className="h-px bg-slate-200 my-0.5" />
-              <button onClick={handleRecenter} className="p-1.5 rounded-lg hover:bg-slate-100 text-blue-600 transition-colors cursor-pointer" title={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')} aria-label={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')}><Crosshair className="h-4 w-4" /></button>
+              <button onClick={handleRecenter} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-blue-700 transition-colors cursor-pointer" title={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')} aria-label={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')}><Crosshair className="h-4 w-4" /></button>
             </div>}
             
             {/* Subtle Map Overlay Badge */}
-            <div className="absolute bottom-3 left-3 z-10 pointer-events-none">
-              <div className="max-w-[calc(100vw-3rem)] px-3 py-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 text-xs font-mono text-slate-700 flex flex-wrap items-center gap-2 shadow-md">
+            <div className="map-overlay-wrap absolute bottom-3 left-3 z-10 pointer-events-none">
+              <div className="map-overlay-badge px-3 py-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 text-xs font-mono text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-0.5 shadow-md">
                 <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                <span className="font-semibold text-slate-900">{city || 'Location'}</span>
-                <span className="text-slate-400">&bull;</span>
-                <span>{country}</span>
-                <span className="text-slate-400">&bull;</span>
-                <span className="text-blue-600 font-bold">{ip}</span>
+                <span className="font-semibold text-slate-900 break-words min-w-0">{city || Tx('Location', 'অবস্থান')}</span>
+                <span className="text-slate-500" aria-hidden="true">&bull;</span>
+                <span className="break-words min-w-0">{country}</span>
+                <span className="text-slate-500" aria-hidden="true">&bull;</span>
+                <span className="text-blue-700 font-bold whitespace-nowrap">{ip}</span>
               </div>
             </div>
           </>
@@ -491,7 +514,7 @@ export function InteractiveMap({
               <Globe2 className="h-8 w-8" />
             </div>
             <h4 className="text-sm font-semibold text-slate-700">{Tx('Coordinates Not Resolved', 'স্থানাঙ্ক পাওয়া যায়নি')}</h4>
-            <p className="text-xs text-slate-500 max-w-xs mt-1">
+            <p className="map-placeholder-note text-xs text-slate-600 max-w-xs mt-1">
               {Tx('Geographic coordinates could not be pinpointed for this IP or domain range.', 'এই IP বা ডোমেইন রেঞ্জের ভৌগোলিক স্থানাঙ্ক নির্দিষ্ট করা যায়নি।')}
             </p>
           </div>

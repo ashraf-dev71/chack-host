@@ -1,6 +1,6 @@
 {
-  "name": "IP Checker & Geolocation",
-  "description": "Live IP address lookup, accurate geolocation, network diagnostics, Cloudflare edge trace, and interactive map.",
-  "requestFramePermissions": ["geolocation"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "name": "CheckHost \u2014 IP Checker & Geolocation",
+  "description": "Client-side IP lookup, geolocation map, DNS records and DNS Lab, WHOIS/RDAP, SSL, email security, propagation, subdomain and network diagnostics. No backend, no API keys, no special frame permissions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
 }

@@ -21,7 +21,8 @@ const en = {
   share: 'Share',
   copied: 'Copied!',
   myIp: 'My IP',
-  searchPlaceholder: 'Search any IP address or domain (e.g., 1.1.1.1, google.com)...',
+  searchPlaceholder: 'IP or domain…',
+  searchAria: 'Search any IP address or domain, for example 1.1.1.1 or google.com',
   whois: 'WHOIS / RDAP',
   ssl: 'SSL Certificate',
   compare: 'Compare with another host',
@@ -54,11 +55,11 @@ const bn: typeof en = {
   heroKicker: 'নেটওয়ার্ক ইন্টেলিজেন্স',
   heroTitle: 'যেকোনো কিছু চেক করুন।',
   heroTitleAccent: 'মুহূর্তেই।',
-  heroSubtitle: 'IP, ডোমেইন, WHOIS, SSL, DNS, প্রোপাগেশন, ইমেইল স্কোর আর লিক চেক — এক খোঁজেই পুরো ছবি।',
+  heroSubtitle: 'IP, ডোমেইন, WHOIS, SSL, DNS, প্রোপাগেশন, ইমেইল স্কোর আর লিক চেক — এক অনুসন্ধানেই পুরো ছবি।',
   navDashboard: 'ড্যাশবোর্ড',
-  navIpLookup: 'IP খোঁজ',
+  navIpLookup: 'IP অনুসন্ধান',
   navDns: 'DNS',
-  navDnsLab: 'DNS Lab',
+  navDnsLab: 'DNS ল্যাব',
   navSslWhois: 'SSL / WHOIS',
   navCompare: 'তুলনা',
   navBulk: 'বাল্ক',
@@ -68,7 +69,8 @@ const bn: typeof en = {
   share: 'শেয়ার',
   copied: 'কপি হয়েছে!',
   myIp: 'আমার IP',
-  searchPlaceholder: 'যেকোনো IP বা ডোমেইন খুঁজুন (যেমন 1.1.1.1, google.com)...',
+  searchPlaceholder: 'IP বা ডোমেইন…',
+  searchAria: 'যেকোনো IP ঠিকানা বা ডোমেইন খুঁজুন, যেমন 1.1.1.1 বা google.com',
   whois: 'WHOIS / RDAP',
   ssl: 'SSL সার্টিফিকেট',
   compare: 'অন্য হোস্টের সাথে তুলনা',
@@ -100,8 +102,80 @@ export function t(lang: Lang, key: StringKey): string {
   return STRINGS[lang][key] || STRINGS.en[key] || key;
 }
 
+/** Locale-aware date: Bangla mode gets bn-BD month names + Bangla digits,
+ *  never English-locale dates inside a Bangla UI. */
+export function formatDate(lang: Lang, iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString(lang === 'bn' ? 'bn-BD' : undefined, {
+    year: 'numeric', month: 'short', day: 'numeric',
+  });
+}
+
+/** Number in the UI language's digits (Bangla digits in bn mode). */
+export function formatNumber(lang: Lang, n: number): string {
+  return n.toLocaleString(lang === 'bn' ? 'bn-BD' : undefined);
+}
+
 /** Inline bilingual label: pick(lang, 'English', 'বাংলা'). Used for card-body
  *  strings so Bangla mode never mixes English labels into the UI. */
 export function pick(lang: Lang, en: string, bn: string): string {
   return lang === 'bn' ? bn : en;
+}
+
+/** Decode one punycode label (RFC 3492) — browsers have no built-in decoder,
+ *  and IDN results must show the Unicode name the user typed, not only xn--. */
+function decodePunycodeLabel(label: string): string {
+  const input = label.slice(4);
+  const output: number[] = [];
+  let n = 128;
+  let i = 0;
+  let bias = 72;
+  const adapt = (delta: number, numPoints: number, first: boolean) => {
+    delta = first ? Math.floor(delta / 700) : Math.floor(delta / 2);
+    delta += Math.floor(delta / numPoints);
+    let k = 0;
+    while (delta > 455) { delta = Math.floor(delta / 35); k += 36; }
+    return k + Math.floor((36 * delta) / (delta + 38));
+  };
+  const digitValue = (cp: number) =>
+    cp >= 48 && cp <= 57 ? cp - 22 : cp >= 65 && cp <= 90 ? cp - 65 : cp >= 97 && cp <= 122 ? cp - 97 : 36;
+  const lastDelim = input.lastIndexOf('-');
+  const basic = lastDelim >= 0 ? input.slice(0, lastDelim) : '';
+  for (const ch of basic) output.push(ch.codePointAt(0)!);
+  let index = lastDelim >= 0 ? lastDelim + 1 : 0;
+  while (index < input.length) {
+    const oldi = i;
+    let w = 1;
+    for (let k = 36; ; k += 36) {
+      if (index >= input.length) return label;
+      const digit = digitValue(input.codePointAt(index++)!);
+      if (digit >= 36) return label;
+      i += digit * w;
+      const t = k <= bias ? 1 : k >= bias + 26 ? 26 : k - bias;
+      if (digit < t) break;
+      w *= 36 - t;
+    }
+    const outLen = output.length + 1;
+    bias = adapt(i - oldi, outLen, oldi === 0);
+    n += Math.floor(i / outLen);
+    i %= outLen;
+    output.splice(i, 0, n);
+    i++;
+  }
+  try {
+    return String.fromCodePoint(...output);
+  } catch {
+    return label;
+  }
+}
+
+/** Unicode display form of a (possibly punycode) domain; canonical stays xn--. */
+export function displayDomain(domain: string): string {
+  if (!domain || !domain.toLowerCase().includes('xn--')) return domain;
+  return domain
+    .split('.')
+    .map((label) => (label.toLowerCase().startsWith('xn--') ? decodePunycodeLabel(label.toLowerCase()) : label))
+    .join('.');
 }

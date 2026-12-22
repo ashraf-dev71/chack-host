@@ -14,7 +14,7 @@ import {
   Globe
 } from 'lucide-react';
 import { IPDetails, LatencyTestResult } from '../types';
-import { pick, t, type Lang } from '../i18n';
+import { displayDomain, pick, t, type Lang } from '../i18n';
 import { sparklineBars } from '../services/proLogic';
 
 interface MainIPCardProps {
@@ -69,7 +69,7 @@ export function MainIPCard({
 ${L('Location', 'অবস্থান')}: ${details.city}, ${details.region}, ${details.country} (${details.countryCode})
 ${L('Coordinates', 'স্থানাঙ্ক')}: ${details.latitude}, ${details.longitude}
 ISP / ${L('Org', 'প্রতিষ্ঠান')}: ${details.connection.isp || details.connection.org || L('Unknown', 'অজানা')}
-ASN: ${details.connection.asn || 'N/A'}
+ASN: ${details.connection.asn || L('N/A', 'প্রযোজ্য নয়')}
 ${L('Timezone', 'টাইমজোন')}: ${details.timezone.id} (${details.timezone.utc || 'UTC'})
 ${L('Source', 'উৎস')}: ${details.source}`;
     try {
@@ -110,7 +110,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               </span>
             )}
             <span className="text-xs text-slate-400 font-mono">
-              {L('via', 'মাধ্যমে')} {details.source}
+              {lang === 'bn' ? `উৎস: ${details.source}` : `via ${details.source}`}
             </span>
           </div>
 
@@ -118,11 +118,14 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           {details.queriedDomain ? (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-3">
-                <h1 
+                <h1
                   id="display-domain-name"
                   className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 font-mono tracking-tight break-all select-all"
                 >
-                  {details.queriedDomain}
+                  {displayDomain(details.queriedDomain)}
+                  {displayDomain(details.queriedDomain) !== details.queriedDomain && (
+                    <span className="block text-xs sm:text-sm font-semibold text-slate-500 mt-1">{details.queriedDomain}</span>
+                  )}
                 </h1>
                 <button
                   id="copy-domain-btn"
@@ -132,7 +135,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                       markCopied(setCopiedDomain);
                     } catch { markCopyFailed(); }
                   }}
-                  className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                  className={`grid h-11 w-11 place-items-center rounded-xl border transition-all cursor-pointer ${
                     copiedDomain
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
                       : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
@@ -144,7 +147,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান সমাধান হওয়া IP:')}</span>
+                <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান প্রাপ্ত IP:')}</span>
                 <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold flex items-center gap-1.5 whitespace-nowrap">
                   <span className="h-2 w-2 rounded-full bg-blue-600"></span>
                   {details.ip}
@@ -152,8 +155,8 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                 <button
                   id="copy-primary-ip-btn"
                   onClick={handleCopyIP}
-                  className="p-1 rounded-md hover:bg-slate-100 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-                  title={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')} aria-label={L('Copy resolved IP', 'সমাধান হওয়া IP কপি করুন')}
+                  className="grid h-10 w-10 place-items-center rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-800 transition-colors cursor-pointer"
+                  title={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')} aria-label={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')}
                 >
                   {copiedIP ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                 </button>
@@ -170,7 +173,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               <button
                 id="copy-ip-btn"
                 onClick={handleCopyIP}
-                className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                className={`grid h-11 w-11 place-items-center rounded-xl border transition-all cursor-pointer ${
                   copiedIP
                     ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
                     : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
@@ -203,7 +206,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
 
           {details.hostname && !details.queriedDomain && (
             <p className="text-sm font-mono text-slate-500 truncate max-w-xl">
-              {L('Host', 'হোস্ট')}: {details.hostname}
+              {isMyIP ? L('ISP domain', 'ISP ডোমেইন') : L('Host', 'হোস্ট')}: {details.hostname}
             </p>
           )}
         </div>
@@ -213,7 +216,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <button
             id="copy-summary-btn"
             onClick={handleCopySummary}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300"
+            className="flex min-h-10 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300"
             title={L('Copy formatted text summary', 'সাজানো টেক্সট সারাংশ কপি করুন')}
           >
             {copiedSummary ? (
@@ -227,14 +230,22 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <button
             id="open-raw-json-btn"
             onClick={onOpenRawJson}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300 font-mono"
+            className="flex min-h-10 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300 font-mono"
             title={L('Inspect raw JSON API payload', 'কাঁচা JSON API ডেটা দেখুন')}
           >
             <FileJson className="h-4 w-4 text-slate-500" />
-            <span>Raw JSON</span>
+            <span>{L('Raw JSON', 'কাঁচা JSON')}</span>
           </button>
         </div>
       </div>
+
+      {details.geoKnown === false && (
+        <p role="note" className="mt-4 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded-lg p-3">
+          {lang === 'bn'
+            ? 'জিওলোকেশন অজানা — প্রদানকারীদের কাছে পৌঁছানো যায়নি, তাই অবস্থান/ISP/নিরাপত্তা জানা নেই। নিচের DNS/ডোমেইন তথ্য আসল।'
+            : (details.geoError || 'Geolocation unknown — providers unreachable, so location, ISP and security are unknown. DNS/domain data below is real.')}
+        </p>
+      )}
 
       {/* Quick Status Sub-grid */}
       <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -266,8 +277,8 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           </div>
           <div className="min-w-0">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('ISP / Network', 'ISP / নেটওয়ার্ক')}</span>
-            <p className="text-sm font-semibold text-slate-800 truncate mt-0.5" title={details.connection.isp || details.connection.org || L('Standard Network', 'সাধারণ নেটওয়ার্ক')}>
-              {details.connection.isp || details.connection.org || L('Standard Network', 'সাধারণ নেটওয়ার্ক')}
+            <p className="text-sm font-semibold text-slate-800 truncate mt-0.5" title={details.connection.isp || details.connection.org || L('Unknown ISP', 'অজানা ISP')}>
+              {details.connection.isp || details.connection.org || L('Unknown ISP', 'অজানা ISP')}
             </p>
             <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
               {details.connection.asn ? `AS${details.connection.asn}` : L('ASN Unknown', 'ASN অজানা')}
@@ -299,9 +310,9 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{L('Edge Latency', 'Edge লেটেন্সি')}</span>
-              <button 
+              <button
                 onClick={onRetestLatency}
-                className="text-[11px] text-blue-600 hover:underline cursor-pointer font-medium"
+                className="inline-flex min-h-10 items-center px-2 -mr-2 text-[11px] text-blue-700 hover:underline cursor-pointer font-semibold"
                 title={L('Retest ping latency', 'পিং লেটেন্সি আবার পরীক্ষা')}
               >
                 {L('Retest', 'আবার পরীক্ষা')}
@@ -326,7 +337,13 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                 ))}
               </div>
             ) : (
-              <p className="text-[11px] text-slate-400 mt-1">{t(lang, 'latencyNoSamples')}</p>
+              <p className="text-[11px] text-slate-600 mt-1">
+                {latencySamples.length === 1
+                  ? pick(lang, '1 real sample — retest to build the trend.', '১টি আসল নমুনা — ট্রেন্ড দেখতে আবার পরীক্ষা করুন।')
+                  : latencyResult.cloudflareLatency !== null
+                    ? pick(lang, 'Latency measured — retest to collect trend samples.', 'লেটেন্সি মাপা হয়েছে — ট্রেন্ডের নমুনা পেতে আবার পরীক্ষা করুন।')
+                    : t(lang, 'latencyNoSamples')}
+              </p>
             )}
             <div className="flex items-center gap-1.5 mt-0.5">
               {hasSecurityThreat ? (

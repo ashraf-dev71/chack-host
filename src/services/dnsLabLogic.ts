@@ -1,7 +1,7 @@
 /* DNS Lab pure logic — no fetching here, everything unit-testable.
    Honesty rules: unknown never counts as pass; a takeover "risk" is never
    a definite verdict; DNSSEC "validated" needs AD flag + DS/DNSKEY. */
-import { normalizeIpAddress, normalizeAnswerSet, sanitizeInput } from './proLogic.ts';
+import { isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet, sanitizeInput } from './proLogic.ts';
 
 export const DNS_RECORD_TYPES = [
   'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'SRV', 'CAA', 'PTR',
@@ -15,7 +15,7 @@ export const DNS_TYPE_CODES: Record<string, number> = {
   TLSA: 52, SVCB: 64, HTTPS: 65, CAA: 257,
 };
 
-export interface DohAnswer { name: string; type: number; ttl: number; data: string }
+export interface DohAnswer { name: string; type: number; /** null = resolver sent no usable TTL (unknown, not 0). */ ttl: number | null; data: string }
 export type DohStatus = 'ok' | 'nodata' | 'nxdomain' | 'error';
 export interface DohResult {
   name: string;
@@ -70,8 +70,10 @@ export function parseDohResponse(
     .map((a: any) => ({
       name: String(a.name || name).replace(/\.$/, ''),
       type: a.type,
-      ttl: typeof a.TTL === 'number' && Number.isFinite(a.TTL) ? a.TTL : 0,
-      data: cleanData(type, a.data),
+      ttl: typeof a.TTL === 'number' && Number.isFinite(a.TTL) && a.TTL >= 0 ? a.TTL : null,
+      // Strip TXT quotes by the ANSWER's own type, so TXT records shown
+      // inside other queries are not displayed with literal quotes.
+      data: cleanData(a.type === DNS_TYPE_CODES.TXT ? 'TXT' : type, a.data),
     }));
   const answers = code ? all.filter((a) => a.type === code) : [];
   const rcode = data.Status;
@@ -93,12 +95,19 @@ export function digCommand(name: string, type: string): string {
 }
 
 /** Seconds of TTL left at `now`; never negative. */
-export function ttlRemaining(ttl: number, fetchedAt: number, now = Date.now()): number {
-  if (!Number.isFinite(ttl) || ttl <= 0) return 0;
-  return Math.max(0, Math.round(ttl - (now - fetchedAt) / 1000));
+export function ttlRemaining(
+  ttl: number | null | undefined, fetchedAt: number, now = Date.now(),
+): number | null {
+  if (ttl === null || ttl === undefined || !Number.isFinite(ttl)) return null;
+  if (ttl <= 0) return 0;
+  if (!Number.isFinite(fetchedAt) || !Number.isFinite(now)) return null;
+  // A future fetchedAt (clock skew) must not inflate the TTL.
+  const elapsed = Math.max(0, (now - fetchedAt) / 1000);
+  return Math.max(0, Math.round(ttl - elapsed));
 }
 
-export function formatTtl(seconds: number): string {
+export function formatTtl(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return 'unknown';
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
@@ -115,11 +124,21 @@ export interface HealthCheck {
 export interface HealthInput {
   nsCount: number | null;          // null = unknown
   soaPresent: boolean | null;
-  ttls: number[] | null;           // TTLs of A/NS answers
+  ttls: (number | null)[] | null;  // TTLs of A/NS answers (null = unknown TTL)
+  /** Domain does not exist — no health score may be awarded at all. */
+  nxdomain?: boolean;
+  /** Used only for the apex caveat on likely subdomains. */
+  domain?: string;
   ipv6Present: boolean | null;
   dnssec: 'validated' | 'signed' | 'not-signed' | 'unknown';
+  /** true ONLY when an issue/issuewild tag restricts issuance.
+   *  iodef-only CAA restricts nothing and must not pass. */
   caaPresent: boolean | null;
+  /** Optional honest CAA detail (e.g. iodef-only) overriding the default. */
+  caaDetail?: string;
   spfStatus: CheckStatus;
+  /** Optional honest SPF detail (e.g. ~all softfail, unknown count). */
+  spfDetail?: string;
   dmarcStatus: CheckStatus;
   wwwStatus: CheckStatus;
   wildcard: boolean | null;        // true = wildcard ON (warn)
@@ -127,8 +146,26 @@ export interface HealthInput {
 
 export function dnsHealthScore(input: HealthInput): {
   score: number | null; earned: number; available: number;
-  unknownCount: number; checks: HealthCheck[];
+  unknownCount: number; knownCount: number; partial: boolean;
+  caveat: string | null; checks: HealthCheck[];
 } {
+  if (input.nxdomain) {
+    const labels: [string, string, number][] = [
+      ['ns', 'Nameservers', 15], ['soa', 'SOA record', 10], ['ttl', 'TTL sanity', 10],
+      ['ipv6', 'IPv6 (AAAA)', 10], ['dnssec', 'DNSSEC', 15], ['caa', 'CAA record', 10],
+      ['spf', 'SPF', 10], ['dmarc', 'DMARC', 10], ['www', 'www consistency', 5],
+      ['wildcard', 'Wildcard DNS', 5],
+    ];
+    return {
+      score: null, earned: 0, available: 0, unknownCount: labels.length,
+      knownCount: 0, partial: true,
+      caveat: 'This domain does not exist (NXDOMAIN), so there is no DNS health to score.',
+      checks: labels.map(([id, label, max]) => ({
+        id, label, status: 'unknown' as CheckStatus, points: 0, max,
+        detail: 'Domain does not exist (NXDOMAIN) — not applicable.',
+      })),
+    };
+  }
   const checks: HealthCheck[] = [];
   const add = (id: string, label: string, max: number, status: CheckStatus, detail: string) => {
     const points = status === 'pass' ? max : status === 'warn' ? Math.round(max / 2) : 0;
@@ -144,13 +181,16 @@ export function dnsHealthScore(input: HealthInput): {
   else add('soa', 'SOA record', 10, input.soaPresent ? 'pass' : 'fail',
     input.soaPresent ? 'SOA record present.' : 'No SOA record found.');
 
-  if (!input.ttls || input.ttls.length === 0) {
+  const knownTtls = (input.ttls || []).filter(
+    (t): t is number => typeof t === 'number' && Number.isFinite(t),
+  );
+  if (knownTtls.length === 0) {
     add('ttl', 'TTL sanity', 10, 'unknown', 'No TTL data to judge.');
   } else {
-    const bad = input.ttls.filter((t) => t < 60 || t > 86400);
+    const bad = knownTtls.filter((t) => t < 60 || t > 86400);
     if (bad.length === 0) add('ttl', 'TTL sanity', 10, 'pass', 'TTLs within 60s–24h.');
     else add('ttl', 'TTL sanity', 10, 'warn',
-      `Some TTLs outside 60s–24h (${bad.map(formatTtl).join(', ')}). Very low TTL = more queries; very high = slow changes.`);
+      `Some TTLs outside 60s–24h (${[...new Set(bad.map(formatTtl))].join(', ')}). Very low TTL = more queries; very high = slow changes.`);
   }
 
   if (input.ipv6Present === null) add('ipv6', 'IPv6 (AAAA)', 10, 'unknown', 'AAAA lookup failed — unknown.');
@@ -162,14 +202,16 @@ export function dnsHealthScore(input: HealthInput): {
   else if (input.dnssec === 'not-signed') add('dnssec', 'DNSSEC', 15, 'fail', 'Not signed (no DS/DNSKEY).');
   else add('dnssec', 'DNSSEC', 15, 'unknown', 'DNSSEC lookup failed — unknown.');
 
-  if (input.caaPresent === null) add('caa', 'CAA record', 10, 'unknown', 'CAA lookup failed — unknown.');
+  if (input.caaPresent === null) add('caa', 'CAA record', 10, 'unknown', input.caaDetail || 'CAA lookup failed — unknown.');
   else add('caa', 'CAA record', 10, input.caaPresent ? 'pass' : 'warn',
-    input.caaPresent ? 'CAA restricts who may issue certificates.' : 'No CAA — any CA may issue certificates.');
+    input.caaDetail || (input.caaPresent
+      ? 'CAA restricts who may issue certificates.'
+      : 'No CAA — any CA may issue certificates.'));
 
   add('spf', 'SPF', 10, input.spfStatus,
-    input.spfStatus === 'pass' ? 'SPF present and strict.'
-      : input.spfStatus === 'warn' ? 'SPF present but weak/invalid.'
-      : input.spfStatus === 'fail' ? 'No SPF record.' : 'SPF status unknown.');
+    input.spfDetail || (input.spfStatus === 'pass' ? 'SPF present and strict (-all).'
+      : input.spfStatus === 'warn' ? 'SPF present but weak, invalid, or its lookup count is unknown.'
+      : input.spfStatus === 'fail' ? 'No SPF record.' : 'SPF status unknown.'));
   add('dmarc', 'DMARC', 10, input.dmarcStatus,
     input.dmarcStatus === 'pass' ? 'DMARC enforcing (quarantine/reject).'
       : input.dmarcStatus === 'warn' ? 'DMARC monitoring only or invalid.'
@@ -188,12 +230,35 @@ export function dnsHealthScore(input: HealthInput): {
   const known = checks.filter((c) => c.status !== 'unknown');
   const earned = known.reduce((a, c) => a + c.points, 0);
   const available = known.reduce((a, c) => a + c.max, 0);
+  // Rescaling 1 known check to 100/100 invents confidence. Below half the
+  // total weight known, the honest score is null ("not enough data").
+  const subdomain = input.domain ? isLikelySubdomain(input.domain) : false;
   return {
-    score: available === 0 ? null : Math.round((earned / available) * 100),
+    score: available < 50 ? null : Math.round((earned / available) * 100),
     earned, available,
     unknownCount: checks.length - known.length,
+    knownCount: known.length,
+    partial: available < 100,
+    caveat: subdomain
+      ? 'This looks like a subdomain — NS, SOA, SPF and DMARC are judged at the apex domain, so this score understates the real setup. Test the apex domain for the true health score.'
+      : null,
     checks,
   };
+}
+
+const SECOND_LEVEL_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.bd', 'net.bd', 'org.bd', 'gov.bd',
+  'edu.bd', 'ac.bd', 'co.in', 'com.au', 'net.au', 'org.au', 'co.jp', 'com.br',
+  'com.cn', 'com.tw', 'co.kr', 'com.mx', 'com.ar', 'co.za', 'com.sg', 'com.hk',
+]);
+
+/** Heuristic: more labels than an apex (allowing common co.uk-style
+ *  second-level suffixes). Used only to caveat the health score. */
+export function isLikelySubdomain(domain: string): boolean {
+  const labels = String(domain || '').trim().toLowerCase().replace(/\.+$/, '').split('.').filter(Boolean);
+  if (labels.length <= 2) return false;
+  if (labels.length === 3 && SECOND_LEVEL_SUFFIXES.has(labels.slice(1).join('.'))) return false;
+  return true;
 }
 
 /* ---------------- DNSSEC verdict ---------------- */
@@ -222,6 +287,29 @@ export function wildcardVerdict(probe: DohResult | null): boolean | null {
   }
   return probe.answers.length > 0 ||
     probe.allAnswers.some((a) => a.type === DNS_TYPE_CODES.CNAME);
+}
+
+/** Does this CAA set actually restrict issuance? Only issue/issuewild do;
+ *  iodef is a reporting address and restricts nothing. */
+export function caaRestrictsIssuance(records: string[] | null): {
+  restricts: boolean | null; iodefOnly: boolean; tags: string[];
+} {
+  if (records === null) return { restricts: null, iodefOnly: false, tags: [] };
+  const tags = records.map((r) => {
+    const m = String(r || '').trim().match(/^\d+\s+(\S+)\s+/);
+    return m ? m[1].toLowerCase() : '';
+  }).filter(Boolean);
+  const restricts = tags.some((t) => t === 'issue' || t === 'issuewild');
+  return { restricts, iodefOnly: !restricts && tags.includes('iodef'), tags };
+}
+
+/** Wildcard from A + AAAA probes: any resolved = ON; any unknown with no
+ *  positive = unknown (an AAAA-only wildcard must not read "off"). */
+export function wildcardVerdictMulti(probes: (DohResult | null)[]): boolean | null {
+  const verdicts = probes.map((probe) => wildcardVerdict(probe));
+  if (verdicts.some((v) => v === true)) return true;
+  if (verdicts.length === 0 || verdicts.some((v) => v === null)) return null;
+  return false;
 }
 
 export function randomLabel(rand: () => number = Math.random): string {
@@ -312,31 +400,41 @@ export function spfLookupMechanisms(record: string): SpfMechanism[] {
   for (const term of terms) {
     const t = term.replace(/^[+\-~?]/, '');
     const lower = t.toLowerCase();
-    if (lower.startsWith('include:')) out.push({ kind: 'include', domain: t.slice(8).split('/')[0].toLowerCase(), raw: term });
-    else if (lower.startsWith('redirect=')) out.push({ kind: 'redirect', domain: t.slice(9).split('/')[0].toLowerCase(), raw: term });
-    else if (lower.startsWith('exists:')) out.push({ kind: 'exists', domain: t.slice(7).split('/')[0].toLowerCase(), raw: term });
+    const normDomain = (s: string) => s.split('/')[0].toLowerCase().replace(/\.$/, '');
+    if (lower.startsWith('include:')) out.push({ kind: 'include', domain: normDomain(t.slice(8)), raw: term });
+    else if (lower.startsWith('redirect=')) out.push({ kind: 'redirect', domain: normDomain(t.slice(9)), raw: term });
+    else if (lower.startsWith('exists:')) out.push({ kind: 'exists', domain: normDomain(t.slice(7)), raw: term });
     else if (/^(a|mx|ptr)(:|\/|$)/i.test(t)) {
       const kind = lower.match(/^(a|mx|ptr)/)![1];
-      const domain = t.includes(':') ? t.slice(t.indexOf(':') + 1).split('/')[0].toLowerCase() : null;
+      const domain = t.includes(':') ? normDomain(t.slice(t.indexOf(':') + 1)) : null;
       out.push({ kind, domain, raw: term });
     }
   }
   return out;
 }
 
-export function findSpfRecord(txtRecords: string[]): string | null {
-  const found = (txtRecords || [])
+export function findSpfRecords(txtRecords: string[]): string[] {
+  return (txtRecords || [])
     .map((t) => String(t || '').replace(/"\s+"/g, '').replace(/^"|"$/g, '').trim())
     .filter((t) => /^v=spf1(\s|$)/i.test(t));
-  return found.length === 1 ? found[0] : found[0] || null;
+}
+
+export function findSpfRecord(txtRecords: string[]): string | null {
+  return findSpfRecords(txtRecords)[0] || null;
 }
 
 /** Count DNS-lookup mechanisms recursively. `lookupTxt` returns TXT records,
- *  [] for none, null for unknown/failed. Loops and runaway chains are capped. */
+ *  [] for none, null for unknown/failed. Loops and runaway chains are capped.
+ *  `rootDomain` seeds loop detection so include:<self> is a loop at once.
+ *  Duplicate SPF records (invalid, RFC 7208) are counted per-record and the
+ *  worst count wins, flagged unknown — never silently the first only. */
 export async function countSpfLookups(
   record: string,
   lookupTxt: (domain: string) => Promise<string[] | null>,
-  opts: { maxDepth?: number; hardCap?: number } = {},
+  opts: {
+    maxDepth?: number; hardCap?: number;
+    rootDomain?: string; extraRecords?: string[];
+  } = {},
 ): Promise<{
   count: number; overLimit: boolean; unknown: boolean;
   chain: { domain: string; mechanisms: number }[]; loops: string[];
@@ -346,27 +444,45 @@ export async function countSpfLookups(
   const chain: { domain: string; mechanisms: number }[] = [];
   const loops: string[] = [];
   let unknown = false;
-  let count = 0;
 
-  const walk = async (rec: string, domainLabel: string, depth: number, seen: Set<string>): Promise<void> => {
+  const walk = async (
+    rec: string, domainLabel: string, depth: number, seen: Set<string>,
+  ): Promise<number> => {
     const mechanisms = spfLookupMechanisms(rec);
     chain.push({ domain: domainLabel, mechanisms: mechanisms.length });
+    let count = 0;
     for (const m of mechanisms) {
-      if (count >= hardCap) return;
+      if (count >= hardCap) break;
       count += 1;
       if ((m.kind === 'include' || m.kind === 'redirect') && m.domain) {
-        if (seen.has(m.domain)) { loops.push(m.domain); continue; }
+        if (seen.has(m.domain)) { if (!loops.includes(m.domain)) loops.push(m.domain); continue; }
         if (depth >= maxDepth) { unknown = true; continue; }
         const txt = await lookupTxt(m.domain);
         if (txt === null) { unknown = true; continue; }
-        const nested = findSpfRecord(txt);
-        if (!nested) { unknown = true; continue; }
-        await walk(nested, m.domain, depth + 1, new Set([...seen, m.domain]));
+        const nested = findSpfRecords(txt);
+        if (nested.length === 0) { unknown = true; continue; }
+        if (nested.length > 1) unknown = true; // duplicate SPF = permerror risk
+        let worst = 0;
+        for (const nestedRec of nested) {
+          worst = Math.max(worst, await walk(
+            nestedRec, m.domain, depth + 1, new Set([...seen, m.domain]),
+          ));
+        }
+        count += worst;
       }
     }
+    return Math.min(count, hardCap);
   };
 
-  await walk(record, '(this domain)', 0, new Set());
+  const records = [record, ...(opts.extraRecords || [])].filter(Boolean);
+  if (records.length > 1) unknown = true;
+  const root = opts.rootDomain?.trim().toLowerCase().replace(/\.$/, '');
+  let count = 0;
+  for (const rec of records) {
+    count = Math.max(count, await walk(
+      rec, root || '(this domain)', 0, new Set(root ? [root] : []),
+    ));
+  }
   return { count, overLimit: count > 10, unknown, chain, loops };
 }
 
@@ -522,11 +638,31 @@ export function makeSnapshot(
   at = Date.now(),
 ): DnsSnapshot {
   const clean: Record<string, string[]> = {};
-  for (const [type, values] of Object.entries(records || {})) {
-    const vals = [...new Set((values || []).map((v) => String(v).trim()).filter(Boolean))].sort();
-    if (vals.length) clean[type.toUpperCase()] = vals.slice(0, 100);
+  const entries = records && typeof records === 'object' && !Array.isArray(records)
+    ? Object.entries(records).slice(0, 32) : [];
+  for (const [type, values] of entries) {
+    if (!Array.isArray(values)) continue; // corrupt type must not nuke the rest
+    const vals = [...new Set(
+      values
+        .filter((v): v is string => typeof v === 'string')
+        .map((v) => v.trim().slice(0, 1024))
+        .filter(Boolean),
+    )].sort();
+    if (vals.length) clean[String(type).toUpperCase().slice(0, 16)] = vals.slice(0, 100);
   }
-  return { domain: domain.toLowerCase(), at, records: clean };
+  return {
+    domain: String(domain || '').trim().toLowerCase().slice(0, 253),
+    at: Number.isFinite(at) && at > 0 ? at : Date.now(),
+    records: clean,
+  };
+}
+
+/** A snapshot of nothing (NXDOMAIN / all-error) compares as "no changes"
+ *  later — misleading. UI should refuse to save when this is false. */
+export function snapshotHasRecords(records: Record<string, string[]>): boolean {
+  return Object.values(records || {}).some(
+    (values) => Array.isArray(values) && values.some((v) => typeof v === 'string' && v.trim()),
+  );
 }
 
 /** Corrupt-storage safe snapshot parsing. */
@@ -535,11 +671,19 @@ export function parseSnapshots(raw: string | null): DnsSnapshot[] {
   try {
     const data = JSON.parse(raw);
     if (!Array.isArray(data)) return [];
-    return data
-      .filter((s: any) => s && typeof s.domain === 'string' && s.domain.trim() &&
-        typeof s.at === 'number' && s.records && typeof s.records === 'object')
-      .map((s: any) => makeSnapshot(s.domain, s.records, s.at))
-      .slice(0, 20);
+    const out: DnsSnapshot[] = [];
+    for (const entry of data) {
+      // Salvage per record: one corrupt entry never nukes valid snapshots.
+      try {
+        if (!entry || typeof entry.domain !== 'string' || !entry.domain.trim()) continue;
+        if (typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
+        if (!entry.records || typeof entry.records !== 'object' || Array.isArray(entry.records)) continue;
+        const snap = makeSnapshot(entry.domain, entry.records, entry.at);
+        if (snap.domain) out.push(snap);
+      } catch { /* skip corrupt entry */ }
+      if (out.length >= 20) break; // max 20 enforced on load too
+    }
+    return out;
   } catch {
     return [];
   }
@@ -556,8 +700,17 @@ export function diffSnapshots(older: DnsSnapshot, newer: DnsSnapshot): {
   for (const type of types) {
     const before = new Set((older.records[type] || []).map((v) => normalizeAnswerSet([v])));
     const after = new Set((newer.records[type] || []).map((v) => normalizeAnswerSet([v])));
-    const added = (newer.records[type] || []).filter((v) => !before.has(normalizeAnswerSet([v])));
-    const removed = (older.records[type] || []).filter((v) => !after.has(normalizeAnswerSet([v])));
+    const dedupe = (values: string[], exclude: Set<string>) => {
+      const seen = new Set<string>();
+      return values.filter((v) => {
+        const key = normalizeAnswerSet([v]);
+        if (exclude.has(key) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    };
+    const added = dedupe(newer.records[type] || [], before);
+    const removed = dedupe(older.records[type] || [], after);
     if (added.length || removed.length) rows.push({ type, added, removed });
   }
   return { rows, changedTypes: rows.length, identical: rows.length === 0 };
@@ -575,6 +728,12 @@ export function validateCustomResolver(raw: string): { ok: true; url: string } |
   if (url.username || url.password) {
     return { ok: false, error: 'Remove credentials from the URL — never paste secrets here.' };
   }
+  if (isBlockedResolverHost(url.hostname)) {
+    return {
+      ok: false,
+      error: 'That endpoint is on a private/loopback/LAN address. Use a public DoH resolver instead.',
+    };
+  }
   return { ok: true, url: url.toString() };
 }
 
@@ -583,4 +742,49 @@ export function customResolverUrl(base: string, name: string, type: string): str
   url.searchParams.set('name', name);
   url.searchParams.set('type', type);
   return url.toString();
+}
+
+/** Loopback / LAN / private / reserved hosts are never valid public DoH
+ *  endpoints here — blocking them stops "paste this resolver" LAN probing. */
+export function isBlockedResolverHost(hostname: string): boolean {
+  const host = String(hostname || '').trim().toLowerCase()
+    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') ||
+      host.endsWith('.local') || host.endsWith('.internal') ||
+      host.endsWith('.home.arpa')) return true;
+  // IPv4-mapped IPv6, e.g. ::ffff:127.0.0.1 / ::ffff:7f00:1
+  const mapped = host.match(/^::ffff:(.+)$/);
+  if (mapped) {
+    const tail = mapped[1];
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(tail)) return isBlockedResolverHost(tail);
+    const hex = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (hex) {
+      const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
+      return isBlockedResolverHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return true;
+  }
+  if (host.includes(':')) {
+    if (host === '::' || host === '::1') return true;
+    if (/^fe[89ab][0-9a-f]*:/.test(host)) return true;  // link-local
+    if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;   // unique-local
+    if (/^2001:db8:/.test(host)) return true;           // documentation
+    if (/^64:ff9b:/.test(host)) return true;            // NAT64 embedding
+    return false;
+  }
+  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (isPrivateIpAddress(host)) return true;
+    if (a === 0 || a >= 240) return true;               // software / reserved / broadcast
+    if (a === 192 && b === 0) return true;              // 192.0.0.0/24 + TEST-NET-1
+    if (a === 198 && (b === 18 || b === 19 || b === 51)) return true; // benchmark / TEST-NET-2
+    if (a === 203 && b === 0) return true;              // TEST-NET-3
+    return false;
+  }
+  // Bare integer / hex host forms (2130706433, 0x7f000001) — URL parsing
+  // usually normalises these, but never trust a non-dotted numeric host.
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
+  return false;
 }

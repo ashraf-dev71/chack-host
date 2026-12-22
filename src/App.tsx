@@ -15,14 +15,16 @@ import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
 import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
-import { DnsLabPage } from './components/DnsLabPage';
+const DnsLabPage = lazy(() =>
+  import('./components/DnsLabPage').then((m) => ({ default: m.DnsLabPage })),
+);
 import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
 import {
   PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
 } from './components/ExtraCards';
-import { pick, t, type Lang } from './i18n';
+import { displayDomain, pick, t, type Lang } from './i18n';
 import { 
   fetchIPDetails, 
   fetchCloudflareTrace, 
@@ -79,6 +81,9 @@ export default function App() {
   const requestSeq = useRef(0);
   const myIPRef = useRef<IPDetails | null>(null);
   const lastAttemptedQueryRef = useRef<string>('');
+  // Clear-history generation: a clear invalidates history writes from
+  // lookups that were already running when the user cleared.
+  const historyGenRef = useRef(0);
   const [lastFailedQuery, setLastFailedQuery] = useState<string>('');
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     try {
@@ -152,8 +157,10 @@ export default function App() {
 
   useEffect(() => {
     try { localStorage.setItem('checkhost_lang', lang); } catch { /* ignore */ }
-    document.documentElement.lang = lang;
-  }, [lang]);
+    // DNS Lab content is English-only: screen readers must hear it as English
+    // even when the shell language is Bangla; restore on leaving the route.
+    document.documentElement.lang = route.page === 'dns-lab' ? 'en' : lang;
+  }, [lang, route.page]);
 
   // Load search history from localStorage
   useEffect(() => {
@@ -168,9 +175,9 @@ export default function App() {
   const addToHistory = (query: string, ip: string, location: string) => {
     try {
       const newItem: SearchHistoryItem = {
-        query,
-        ip,
-        location,
+        query: String(query).slice(0, 253),
+        ip: String(ip).slice(0, 64),
+        location: String(location).slice(0, 80),
         timestamp: Date.now(),
       };
       setSearchHistory((prev) => {
@@ -185,6 +192,7 @@ export default function App() {
   };
 
   const handleClearHistory = () => {
+    historyGenRef.current++;
     setSearchHistory([]);
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -242,7 +250,7 @@ export default function App() {
       // If the shared lookup fails, fall back to my-IP cards instead of a blank page.
       const myLoad = loadInitialData(true);
       void (async () => {
-        const ok = await handleSearch(sharedQuery);
+        const ok = await handleSearch(sharedQuery, { push: false });
         if (!ok) {
           await myLoad;
           if (myIPRef.current && !lastAttemptedQueryRef.current) return;
@@ -259,9 +267,10 @@ export default function App() {
   }, [loadInitialData]);
 
   // Search target IP or Domain
-  const handleSearch = async (query: string): Promise<boolean> => {
+  const handleSearch = async (query: string, opts?: { push?: boolean }): Promise<boolean> => {
     if (!query.trim()) return false;
     const seq = ++requestSeq.current;
+    const historyGen = historyGenRef.current;
     lastAttemptedQueryRef.current = query.trim();
     setIsLoading(true);
     setError(null);
@@ -278,12 +287,16 @@ export default function App() {
       setLastFailedQuery('');
       try {
         const url = new URL(window.location.href);
+        url.search = '';
+        url.hash = '';
         url.searchParams.set('q', canonical);
-        window.history.replaceState(null, '', url.toString());
+        // pushState: Browser Back returns to the previous lookup.
+        if (opts?.push === false) window.history.replaceState(null, '', url.toString());
+        else window.history.pushState(null, '', url.toString());
       } catch {
         // ignore
       }
-      addToHistory(
+      if (historyGen === historyGenRef.current) addToHistory(
         canonical,
         details.ip,
         `${details.city}, ${details.countryCode || details.country}`
@@ -291,8 +304,18 @@ export default function App() {
       return true;
     } catch (err: any) {
       if (seq === requestSeq.current) {
-        setLastFailedQuery(query.trim());
+        const attempted = sanitizeInput(query).clean || query.trim().slice(0, 253);
+        setLastFailedQuery(attempted);
         setError(err?.message || `Failed to lookup "${query}". Please verify the IP or domain name.`);
+        // URL must name the attempted query, not the previous result's.
+        try {
+          const url = new URL(window.location.href);
+          url.search = '';
+          url.hash = '';
+          url.searchParams.set('q', attempted);
+          if (opts?.push === false) window.history.replaceState(null, '', url.toString());
+          else window.history.pushState(null, '', url.toString());
+        } catch { /* ignore */ }
       }
       return false;
     } finally {
@@ -306,7 +329,7 @@ export default function App() {
   };
 
   // Reset back to user's detected IP
-  const handleResetMyIP = () => {
+  const handleResetMyIP = (opts?: { push?: boolean }) => {
     requestSeq.current++;
     lastAttemptedQueryRef.current = '';
     setLastFailedQuery('');
@@ -314,8 +337,10 @@ export default function App() {
     setPropagationSummary('');
     try {
       const url = new URL(window.location.href);
-      url.searchParams.delete('q');
-      window.history.replaceState(null, '', url.toString());
+      url.search = '';
+      url.hash = '';
+      if (opts?.push === false) window.history.replaceState(null, '', url.toString());
+      else window.history.pushState(null, '', url.toString());
     } catch {
       // ignore
     }
@@ -327,6 +352,21 @@ export default function App() {
       loadInitialData();
     }
   };
+
+  // Browser Back/Forward: restore the lookup named in the URL instead of
+  // leaving the app. DNS Lab entries are hash routes (hashchange handles).
+  const navRef = useRef({ handleSearch, handleResetMyIP });
+  navRef.current = { handleSearch, handleResetMyIP };
+  useEffect(() => {
+    const onPop = () => {
+      if (window.location.hash.startsWith('#/dns-lab')) return;
+      const q = parseShareQuery(window.location.search);
+      if (q) void navRef.current.handleSearch(q, { push: false });
+      else navRef.current.handleResetMyIP({ push: false });
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // Retest ping latencies
   const handleRetestLatency = async () => {
@@ -343,11 +383,36 @@ export default function App() {
 
   const isShowingMyIP = !activeQuery && currentDetails?.ip === myIPDetails?.ip;
 
+  const boundaryResetKey = currentDetails?.queriedDomain || currentDetails?.ip || activeQuery || 'initial';
+  const localizeError = (message: string): string => {
+    const short = (v: string) => (v.length > 80 ? `${v.slice(0, 77)}…` : v);
+    if (lang !== 'bn') return short(message);
+    const q = lastFailedQuery || activeQuery;
+    if (/nxdomain|does not resolve|unable to resolve|no a\/aaaa/i.test(message)) {
+      return q
+        ? `"${short(q)}" খুঁজে পাওয়া যায়নি — ডোমেইনটির কোনো A/AAAA রেকর্ড নেই (NXDOMAIN) বা নামটি ভুল।`
+        : 'ডোমেইনটি খুঁজে পাওয়া যায়নি — কোনো A/AAAA রেকর্ড নেই (NXDOMAIN) বা নামটি ভুল।';
+    }
+    if (/invalid|verify the ip or domain/i.test(message)) {
+      return q ? `"${short(q)}" সঠিক IP বা ডোমেইন নয়। বানান দেখে আবার চেষ্টা করুন।` : 'সঠিক IP বা ডোমেইন দিন।';
+    }
+    if (/network|connection|fetch|timeout|unreachable/i.test(message)) {
+      return 'নেটওয়ার্ক সংযোগে সমস্যা হয়েছে। কানেকশন দেখে আবার চেষ্টা করুন।';
+    }
+    return q ? `"${short(q)}" খোঁজা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।` : 'খোঁজা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।';
+  };
+
   return (
     <div className="app-shell min-h-screen flex text-slate-900 selection:bg-violet-200 selection:text-violet-900">
-      <Sidebar lang={lang} route={route.page} onOpenDnsLab={openDnsLab} onOpenSection={openSection} />
+      <a href="#main-content" className="skip-link">
+        {pick(lang, 'Skip to main content', 'মূল বিষয়বস্তুতে যান')}
+      </a>
+      <ErrorBoundary lang={lang} label="sidebar" resetKeys={[route.page]}>
+        <Sidebar lang={lang} route={route.page} onOpenDnsLab={openDnsLab} onOpenSection={openSection} />
+      </ErrorBoundary>
       <div className="content-column flex-1 min-w-0 flex flex-col">
       {/* Top Sticky Header */}
+      <ErrorBoundary lang={lang} label="navbar" resetKeys={[route.page]}>
       <Navbar
         currentIP={myIPDetails?.ip}
         isDetecting={isLoading}
@@ -358,15 +423,38 @@ export default function App() {
         lang={lang}
         onLangChange={setLang}
       />
+      </ErrorBoundary>
 
+      <div id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">
       {/* Main Content Area */}
       {route.page === 'dns-lab' ? (
-        <DnsLabPage
-          key={route.domain || 'dns-lab'}
-          initialDomain={route.domain}
-          fallbackDomain={currentDetails?.queriedDomain || activeQuery || ''}
-          onBack={() => openSection('dashboard')}
-        />
+        <ErrorBoundary key={`lab-${route.domain || 'dns-lab'}`} lang={lang} label="dns-lab" resetKeys={[route.domain]}>
+          <Suspense
+            fallback={
+              <div role="status" className="flex-1 w-full max-w-[1440px] min-h-[100dvh] mx-auto px-3 sm:px-6 lg:px-10 py-10">
+                <p className="text-sm font-semibold text-slate-600">
+                  {pick(lang, 'Loading DNS Lab…', 'DNS ল্যাব লোড হচ্ছে…')}
+                </p>
+                {/* Reserve hero + summary height so the footer does not shift
+                    when the lazy Lab chunk mounts (CLS). */}
+                <div className="mt-4 h-64 sm:h-72 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-hidden="true" />
+                <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-4" aria-hidden="true">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="h-28 rounded-2xl bg-white border border-slate-200 animate-pulse" />
+                  ))}
+                </div>
+                <div className="mt-4 h-96 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-hidden="true" />
+              </div>
+            }
+          >
+            <DnsLabPage
+              key={route.domain || 'dns-lab'}
+              initialDomain={route.domain}
+              fallbackDomain={currentDetails?.queriedDomain || activeQuery || ''}
+              onBack={() => openSection('dashboard')}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : (
       <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 sm:py-8 space-y-5 sm:space-y-6">
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
@@ -388,6 +476,7 @@ export default function App() {
           searchHistory={searchHistory}
           onClearHistory={handleClearHistory}
           currentQuery={activeQuery}
+          failedQuery={lastFailedQuery}
           lang={lang}
         />
             <button
@@ -396,7 +485,7 @@ export default function App() {
               className="no-print mt-4 inline-flex items-center gap-2 min-h-11 px-4 rounded-full bg-white/80 hover:bg-white border border-violet-200 text-sm font-bold text-violet-700 shadow-sm transition-colors cursor-pointer"
             >
               <FlaskConical className="h-4 w-4" />
-              Open DNS Lab — full DNS testing
+              {pick(lang, 'Open DNS Lab — full DNS testing', 'DNS ল্যাব খুলুন — সম্পূর্ণ DNS পরীক্ষা')}
               <span aria-hidden="true">→</span>
             </button>
           </div>
@@ -404,11 +493,11 @@ export default function App() {
 
         {/* Error Alert if any */}
         {error && (
-          <div role="alert" className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3.5 text-rose-800 shadow-xs">
+          <div role="alert" className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-start gap-3.5 text-rose-800 shadow-xs">
             <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-rose-600" />
-            <div className="flex-1">
+            <div className="flex-1 min-w-0">
               <h2 className="text-sm font-bold text-rose-900">{pick(lang, 'Lookup Error', 'খোঁজার ত্রুটি')}</h2>
-              <p className="text-xs sm:text-sm mt-0.5 text-rose-700">{error}</p>
+              <p className="text-xs sm:text-sm mt-0.5 text-rose-800 break-words">{localizeError(error)}</p>
             </div>
             <button
               onClick={() => {
@@ -417,7 +506,7 @@ export default function App() {
                 else if (activeQuery) void handleSearch(activeQuery);
                 else void loadInitialData();
               }}
-              className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-xs font-semibold text-rose-800 transition-colors cursor-pointer"
+              className="inline-flex min-h-10 items-center px-3 rounded-lg bg-rose-100 hover:bg-rose-200 text-xs font-semibold text-rose-900 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               {pick(lang, 'Retry', 'আবার চেষ্টা')}
             </button>
@@ -426,11 +515,30 @@ export default function App() {
 
         {/* Loading Skeleton */}
         {isLoading && !currentDetails && (
+          <div role="status" aria-label={pick(lang, 'Loading lookup results', 'খোঁজের ফল লোড হচ্ছে')}>
+            <p className="mb-3 inline-flex items-center gap-2 rounded-full bg-white/80 border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600">
+              <span className="h-3.5 w-3.5 border-2 border-violet-600 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+              {pick(lang, 'Loading your IP and network details…', 'আপনার IP ও নেটওয়ার্কের তথ্য লোড হচ্ছে…')}
+            </p>
           <div className="bento-grid animate-pulse" aria-hidden="true">
             <div className="bento-item md:col-span-2 xl:col-span-4 h-56 bg-white rounded-2xl border border-slate-200" />
             <div className="bento-item md:col-span-2 xl:col-span-2 h-56 bg-white rounded-2xl border border-slate-200" />
             <div className="bento-item md:col-span-2 xl:col-span-3 h-72 bg-white rounded-2xl border border-slate-200" />
             <div className="bento-item md:col-span-2 xl:col-span-3 h-72 bg-white rounded-2xl border border-slate-200" />
+          </div>
+          </div>
+        )}
+
+        {/* Failed lookup: cards below are the PREVIOUS result, labelled so
+            they can never be read as the failed query's data. */}
+        {error && lastFailedQuery && currentDetails && (
+          <div role="note" className="p-3.5 sm:p-4 rounded-xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-amber-900">
+            <Info className="h-5 w-5 shrink-0 mt-0.5 text-amber-700" />
+            <p className="text-xs sm:text-sm font-medium break-words">
+              {lang === 'bn'
+                ? `নিচের কার্ডগুলো আগের ফলাফল (${isShowingMyIP ? 'আপনার বর্তমান IP' : displayDomain(currentDetails.queriedDomain || currentDetails.ip)}) — "${lastFailedQuery.length > 80 ? `${lastFailedQuery.slice(0, 77)}…` : lastFailedQuery}"-এর ফল নয়। ওই খোঁজটি ব্যর্থ হয়েছে।`
+                : `The cards below are the previous result (${isShowingMyIP ? 'your current IP' : displayDomain(currentDetails.queriedDomain || currentDetails.ip)}) — not results for "${lastFailedQuery.length > 80 ? `${lastFailedQuery.slice(0, 77)}…` : lastFailedQuery}", whose lookup failed.`}
+            </p>
           </div>
         )}
 
@@ -444,7 +552,7 @@ export default function App() {
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
             {/* Primary Hero IP Details Card */}
-            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-3' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main">
+            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-3' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main" resetKeys={[boundaryResetKey]}>
             <MainIPCard
               lang={lang}
               details={currentDetails}
@@ -459,7 +567,7 @@ export default function App() {
             {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
             {currentDetails.dnsData && (
               <div id="dns" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-3">
-              <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns">
+              <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns" resetKeys={[boundaryResetKey]}>
               <DomainDNSCard
                 lang={lang}
                 dnsData={currentDetails.dnsData}
@@ -472,7 +580,7 @@ export default function App() {
 
             {/* WHOIS/RDAP + SSL certificate */}
             <div id="ssl-whois" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-6">
-            <ErrorBoundary lang={lang} label="pro-insights">
+            <ErrorBoundary lang={lang} label="pro-insights" resetKeys={[boundaryResetKey]}>
             <ProInsights
               target={currentDetails.queriedDomain || currentDetails.ip}
               isDomain={Boolean(currentDetails.queriedDomain)}
@@ -483,7 +591,7 @@ export default function App() {
 
             {/* Compare with a second host */}
             <div id="compare" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4">
-            <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare">
+            <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare" resetKeys={[boundaryResetKey]}>
             <CompareCard
               current={currentDetails}
               currentQuery={activeQuery}
@@ -495,7 +603,7 @@ export default function App() {
             <div className="no-print bento-item md:col-span-2 xl:col-span-2 flex items-start justify-end">
               <button
                 onClick={() => window.print()}
-                className="btn-gradient flex items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-violet-500/25 transition-all hover:-translate-y-px cursor-pointer"
+                className="btn-gradient flex min-h-11 items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-violet-500/25 transition-all hover:-translate-y-px cursor-pointer"
               >
                 <Printer className="h-4 w-4" />
                 {t(lang, 'printPdf')}
@@ -504,9 +612,9 @@ export default function App() {
 
             {currentDetails.queriedDomain && (
               <>
-                <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score"><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary></div>
+                <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score" resetKeys={[boundaryResetKey]}><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary></div>
                 <div className="bento-item md:col-span-1 xl:col-span-2">
-                <ErrorBoundary key={`prop-${currentDetails.queriedDomain}`} lang={lang} label="propagation">
+                <ErrorBoundary key={`prop-${currentDetails.queriedDomain}`} lang={lang} label="propagation" resetKeys={[boundaryResetKey]}>
                 <PropagationCard
                   domain={currentDetails.queriedDomain}
                   lang={lang}
@@ -515,7 +623,7 @@ export default function App() {
                 </ErrorBoundary>
                 </div>
                 <div className="bento-item md:col-span-1 xl:col-span-2">
-                <ErrorBoundary key={`sub-${currentDetails.queriedDomain}`} lang={lang} label="subdomains">
+                <ErrorBoundary key={`sub-${currentDetails.queriedDomain}`} lang={lang} label="subdomains" resetKeys={[boundaryResetKey]}>
                 <SubdomainCard
                   domain={currentDetails.queriedDomain}
                   lang={lang}
@@ -526,12 +634,12 @@ export default function App() {
               </>
             )}
 
-            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak"><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
-            <div id="bulk" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk"><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
+            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak" resetKeys={[boundaryResetKey]}><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
+            <div id="bulk" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk" resetKeys={[boundaryResetKey]}><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
 
             {/* Interactive Leaflet Map */}
             <div className="bento-item md:col-span-2 xl:col-span-4">
-            <ErrorBoundary lang={lang} label="map">
+            <ErrorBoundary lang={lang} label="map" resetKeys={[boundaryResetKey]}>
             <Suspense fallback={<div className="h-80 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading map', 'ম্যাপ লোড হচ্ছে')} />}>
             <InteractiveMap
               lang={lang}
@@ -548,14 +656,14 @@ export default function App() {
             </div>
 
             {/* Geolocation Deep-Dive Grid */}
-            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="geo"><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
+            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="geo" resetKeys={[boundaryResetKey]}><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
 
             {/* Network, ISP, and ASN Grid */}
-            <div className="bento-item md:col-span-1 xl:col-span-3"><ErrorBoundary lang={lang} label="network"><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
+            <div className="bento-item md:col-span-1 xl:col-span-3"><ErrorBoundary lang={lang} label="network" resetKeys={[boundaryResetKey]}><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
 
             {/* Cloudflare Edge Trace & Live Latency */}
             <div className="bento-item md:col-span-2 xl:col-span-3">
-            <ErrorBoundary lang={lang} label="edge">
+            <ErrorBoundary lang={lang} label="edge" resetKeys={[boundaryResetKey]}>
             <CloudflareEdgeCard
               lang={lang}
               trace={cloudflareTrace}
@@ -567,7 +675,7 @@ export default function App() {
             </div>
 
             {/* Client Device & Browser Diagnostics */}
-            <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device"><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
+            <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device" resetKeys={[boundaryResetKey]}><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
           </div>
         )}
       </main>
@@ -584,12 +692,14 @@ export default function App() {
         />
       )}
 
+      </div>
+
       {/* Footer */}
       <footer className="no-print w-full border-t border-slate-200/70 bg-white/70 backdrop-blur-md mt-12 py-8">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600">
           <div className="flex items-center gap-2">
             <Logo className="h-5 w-5" />
-            <span className="font-semibold text-slate-800">Check<span className="brand-host">Host</span> — IP Checker &amp; {pick(lang, 'Geolocation Engine', 'জিওলোকেশন ইঞ্জিন')}</span>
+            <span className="font-semibold text-slate-800">Check<span className="brand-host">Host</span> — {pick(lang, 'IP Checker & Geolocation Engine', 'IP চেকার ও জিওলোকেশন ইঞ্জিন')}</span>
             <span>•</span>
             <span>{pick(lang, 'Real-time Network Diagnostics', 'রিয়েল-টাইম নেটওয়ার্ক ডায়াগনস্টিক্স')}</span>
           </div>
@@ -597,7 +707,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-4 text-slate-500">
             <span>{pick(lang, 'Powered by Open Geolocation APIs', 'ওপেন জিওলোকেশন API দ্বারা চালিত')}</span>
             <span>•</span>
-            <span>Cloudflare Edge Trace</span>
+            <span>{pick(lang, 'Cloudflare Edge Trace', 'Cloudflare Edge ট্রেস')}</span>
             <span>•</span>
             <span>OpenStreetMap</span>
           </div>

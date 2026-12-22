@@ -3,11 +3,21 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#8b5cf6" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Lxqq0IUJkUo8+bg0elMw8VFscabK0fg4H+ebWBRoT8U='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src https://maps.google.com https://www.google.com; worker-src 'self' blob:; manifest-src 'self'; media-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <!-- CSP note: connect-src/img-src allow https: because the tool queries user-chosen DoH resolvers, searched-host favicons and map tiles; script-src stays locked to self + the theme-script hash. Vite strips this meta in dev (HMR). -->
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f9fc" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a1128" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="CheckHost" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="color-scheme" content="light dark" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <script>
       // Apply saved theme/language before first paint (no flash of wrong theme).
       var theme = 'system';
@@ -65,20 +75,24 @@
       "featureList": ["IP address lookup and geolocation map", "DNS record lookup (A, AAAA, MX, TXT, NS, CNAME, SOA, SRV, CAA)", "WHOIS / RDAP lookup", "SSL certificate check", "Email security check (SPF, DKIM, DMARC)", "DNS propagation check", "Subdomain discovery", "Host comparison and bulk check", "IPv6 and WebRTC leak check"]
     }
     </script>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Async font CSS: preload + onload promotion so Google Fonts never
+         blocks first paint (display=swap + system fallbacks in index.css).
+         The exact onload handler is allow-listed in the CSP at build time
+         via 'unsafe-hashes' + its sha256 (see vite.config.ts); dev strips
+         the CSP meta, so the handler runs there too. -->
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Hind+Siliguri:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-blue-600 selection:text-white">
     <div id="root">
-      <main style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#0f172a">
+      <main style="font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:CanvasText;background:Canvas">
         <h1>CheckHost — IP Checker, DNS, WHOIS &amp; SSL Lookup</h1>
         <p>Check any IP address, domain or host for free: geolocation on a live map, DNS records, WHOIS/RDAP, SSL certificate status, email security (SPF, DKIM, DMARC), DNS propagation, subdomains, host comparison and bulk checks. Available in English and বাংলা (Bangla), made in Bangladesh.</p>
         <ul>
-          <li><a href="https://ip-checker.ashraf-dev71.tech/?q=google.com">Example: check google.com</a></li>
-          <li><a href="https://net-pulse.ashraf-dev71.tech/">NetPulse — internet speed test</a></li>
-          <li><a href="https://resume-genie.ashraf-dev71.tech/">ResumeGenie — CV, ID card and certificate maker</a></li>
-          <li><a href="https://ashraf-dev71.tech/">Ashraf Hosen Jubaed — developer from Bangladesh</a></li>
+          <li><a style="color:LinkText" href="https://ip-checker.ashraf-dev71.tech/?q=google.com">Example: check google.com</a></li>
+          <li><a style="color:LinkText" href="https://net-pulse.ashraf-dev71.tech/">NetPulse — internet speed test</a></li>
+          <li><a style="color:LinkText" href="https://resume-genie.ashraf-dev71.tech/">ResumeGenie — CV, ID card and certificate maker</a></li>
+          <li><a style="color:LinkText" href="https://ashraf-dev71.tech/">Ashraf Hosen Jubaed — developer from Bangladesh</a></li>
         </ul>
         <noscript><p>CheckHost needs JavaScript enabled to run live network checks.</p></noscript>
       </main>

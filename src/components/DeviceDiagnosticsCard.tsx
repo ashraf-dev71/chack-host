@@ -58,8 +58,10 @@ export function DeviceDiagnosticsCard({ deviceInfo, lang = 'en' }: DeviceDiagnos
     {
       icon: Wifi,
       label: L('Connection Link', 'কানেকশন লিংক'),
-      val: deviceInfo.connectionType || L('Broadband / Cellular', 'ব্রডব্যান্ড / সেলুলার'),
-      sub: deviceInfo.downlink ? `${L('Bandwidth', 'ব্যান্ডউইথ')}: ~${deviceInfo.downlink} Mbps` : L('Direct Internet Gateway', 'সরাসরি ইন্টারনেট গেটওয়ে'),
+      val: deviceInfo.connectionType && deviceInfo.connectionType !== 'Broadband / Cellular'
+        ? deviceInfo.connectionType
+        : L('Unknown', 'অজানা'),
+      sub: deviceInfo.downlink ? `${L('Estimated bandwidth', 'আনুমানিক ব্যান্ডউইথ')}: ~${deviceInfo.downlink} Mbps (${L('browser estimate', 'ব্রাউজারের অনুমান')})` : L('Browser did not report connection type', 'ব্রাউজার কানেকশনের ধরন জানায়নি'),
       iconColor: 'text-amber-600',
       iconBg: 'bg-amber-50',
     },
