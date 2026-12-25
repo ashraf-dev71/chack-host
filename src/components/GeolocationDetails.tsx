@@ -115,7 +115,9 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       iconColor: 'text-yellow-600',
       iconBg: 'bg-yellow-50',
       label: L('Currency', 'মুদ্রা'),
-      val: details.currency ? `${details.currency.name} (${details.currency.code})` : L('N/A', 'প্রযোজ্য নয়'),
+      val: details.currency
+        ? (details.currency.name ? `${details.currency.name} (${details.currency.code})` : details.currency.code)
+        : L('N/A', 'প্রযোজ্য নয়'),
       sub: details.currency?.symbol ? `${L('Symbol', 'প্রতীক')}: ${details.currency.symbol}` : undefined,
     },
     {

@@ -425,8 +425,8 @@ async function tryIpwho(targetIP: string): Promise<GeoPartial | null> {
     capital: asString(data.capital),
     currency: currencyCode ? {
       code: currencyCode,
-      name: asString(data.currency?.name) || '',
-      symbol: asString(data.currency?.symbol) || '',
+      name: asString(data.currency?.name) || currencyFromCode(currencyCode)?.name || '',
+      symbol: asString(data.currency?.symbol) || currencyFromCode(currencyCode)?.symbol || '',
     } : undefined,
     connection: {
       asn: typeof data.connection?.asn === 'number' || typeof data.connection?.asn === 'string' ? data.connection.asn : undefined,
@@ -445,10 +445,30 @@ async function tryIpwho(targetIP: string): Promise<GeoPartial | null> {
   };
 }
 
+/** Currency name/symbol for an ISO code from the platform's own Intl data
+ *  (e.g. USD -> "US Dollar" / "$") — standard reference data, never a guess
+ *  about the IP itself. Returns undefined for a malformed code. */
+function currencyFromCode(rawCode: unknown): IPDetails['currency'] {
+  const code = asString(rawCode)?.toUpperCase();
+  if (!code || !/^[A-Z]{3}$/.test(code)) return undefined;
+  let name = '';
+  let symbol = '';
+  try {
+    name = new Intl.DisplayNames(['en'], { type: 'currency' }).of(code) || '';
+  } catch { /* unknown code: name stays empty, code still shown */ }
+  try {
+    symbol = new Intl.NumberFormat('en', { style: 'currency', currency: code })
+      .formatToParts(0).find((part) => part.type === 'currency')?.value || '';
+  } catch { /* symbol stays empty */ }
+  return { code, name, symbol };
+}
+
 async function tryFreeIpapi(targetIP: string): Promise<GeoPartial | null> {
+  // Free tier lives on the free. subdomain with the /api/v1/ path; the apex
+  // domain only redirects there.
   const url = targetIP
-    ? `https://freeipapi.com/api/json/${encodeURIComponent(targetIP)}`
-    : 'https://freeipapi.com/api/json';
+    ? `https://free.freeipapi.com/api/v1/json/${encodeURIComponent(targetIP)}`
+    : 'https://free.freeipapi.com/api/v1/json';
   const res = await fetchWithTimeout(url, 6000);
   if (!res.ok) return null;
   const data = await res.json();
@@ -456,20 +476,44 @@ async function tryFreeIpapi(targetIP: string): Promise<GeoPartial | null> {
   const ip = data.ipAddress.trim();
   // Never present the visitor's own IP as the searched target.
   if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) return null;
+  // Country-level lists: currencies[0] is the primary currency (USD before
+  // the USN/USS fund codes), phoneCodes[0] the calling code. timeZones lists
+  // EVERY zone in the country, so only a single-zone country (e.g. BD ->
+  // Asia/Dhaka) may claim it; for the US it would be a wrong guess, and
+  // Unknown beats wrong. Legacy singular fields are still honoured.
+  const zones = Array.isArray(data.timeZones)
+    ? data.timeZones.map(asString).filter(Boolean) as string[]
+    : [];
+  const phoneCode = Array.isArray(data.phoneCodes) ? data.phoneCodes[0] : undefined;
   return {
     ip,
     type: ip.includes(':') ? 'IPv6' : 'IPv4',
     city: asString(data.cityName) || 'Unknown',
     region: asString(data.regionName) || 'Unknown',
+    regionCode: asString(data.regionCode),
     country: asString(data.countryName) || 'Unknown',
     countryCode: asString(data.countryCode) || '',
     countryFlag: getFlagEmoji(asString(data.countryCode)),
     continent: asString(data.continent) || 'Unknown',
+    continentCode: asString(data.continentCode),
     postal: asString(data.zipCode),
     ...asCoordinates(data.latitude, data.longitude),
-    timezone: { id: asString(data.timeZone) || 'Unknown' },
-    // No invented ISP ("Standard ISP" was fabricated) — unknown stays empty.
-    connection: {},
+    timezone: { id: asString(data.timeZone) || (zones.length === 1 ? zones[0] : 'Unknown') },
+    callingCode: phoneCode !== undefined && phoneCode !== null && String(phoneCode).trim()
+      ? String(phoneCode).trim().replace(/^\+/, '')
+      : undefined,
+    capital: asString(data.capital),
+    currency: currencyFromCode(
+      Array.isArray(data.currencies) ? data.currencies[0] : data.currency,
+    ),
+    // Real provider fields only — no invented ISP.
+    connection: {
+      asn: typeof data.asn === 'number' || asString(data.asn) ? data.asn : undefined,
+      org: asString(data.asnOrganization),
+    },
+    security: {
+      isProxy: typeof data.isProxy === 'boolean' ? data.isProxy : undefined,
+    },
     source: 'freeipapi.com',
     fetchedAt: new Date().toISOString(),
   };

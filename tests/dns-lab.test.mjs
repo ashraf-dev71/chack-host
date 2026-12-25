@@ -260,8 +260,8 @@ check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync',
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.equal(pkg.version, '2.4.2');
-  assert.match(sw, /checkhost-v2\.4\.2-shell/);
+  assert.equal(pkg.version, '2.4.3');
+  assert.match(sw, /checkhost-v2\.4\.3-shell/);
   assert.match(app, /#\/dns-lab/);
   assert.match(app, /<DnsLabPage/);
   assert.match(app, /Open DNS Lab/);

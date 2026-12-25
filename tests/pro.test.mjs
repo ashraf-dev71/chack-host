@@ -528,8 +528,8 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.4.2');
-  assert.match(sw, /checkhost-v2\.4\.2-shell/);
+  assert.equal(pkg.version, '2.4.3');
+  assert.match(sw, /checkhost-v2\.4\.3-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -1073,5 +1073,66 @@ await (async () => {
   }
 })();
 
+
+// Fallback provider (freeipapi) must map its real fields: currency,
+// calling code, capital, ASN/org, proxy flag. Regression: US result showed
+// Currency N/A because currencies/phoneCodes/capital/asn were never read.
+// Multi-zone country timezone stays Unknown (never guess a US zone);
+// single-zone country (BD) may claim Asia/Dhaka.
+await (async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const payloads = {
+      '8.8.8.8': {
+        ipAddress: '8.8.8.8', cityName: 'Mountain View', regionName: 'California',
+        regionCode: 'CA', countryName: 'United States', countryCode: 'US',
+        continent: 'North America', continentCode: 'NA', zipCode: '94043',
+        latitude: 37.422, longitude: -122.085, capital: 'Washington',
+        currencies: ['USD', 'USN', 'USS'], phoneCodes: [1],
+        timeZones: ['America/New_York', 'America/Chicago', 'America/Los_Angeles'],
+        asn: '15169', asnOrganization: 'Google LLC', isProxy: false,
+      },
+      '103.0.0.1': {
+        ipAddress: '103.0.0.1', cityName: 'Dhaka', regionName: 'Dhaka',
+        countryName: 'Bangladesh', countryCode: 'BD',
+        continent: 'Asia', continentCode: 'AS', latitude: 23.81, longitude: 90.41,
+        capital: 'Dhaka', currencies: ['BDT'], phoneCodes: [880],
+        timeZones: ['Asia/Dhaka'], asn: '12345', asnOrganization: 'Example ISP',
+        isProxy: true,
+      },
+    };
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('ipwho.is')) return { ok: false, status: 429, json: async () => ({}) };
+      if (u.includes('freeipapi.com')) {
+        const ip = Object.keys(payloads).find((key) => u.includes(key));
+        assert.ok(ip, 'fallback queried with target ip: ' + u);
+        return { ok: true, status: 200, json: async () => payloads[ip] };
+      }
+      throw new Error('unexpected ' + u);
+    };
+    const us = await fetchIPDetails('8.8.8.8');
+    assert.equal(us.source, 'freeipapi.com');
+    assert.equal(us.currency?.code, 'USD');
+    assert.match(us.currency?.name || '', /Dollar/);
+    assert.equal(us.currency?.symbol, '$');
+    assert.equal(us.callingCode, '1');
+    assert.equal(us.capital, 'Washington');
+    assert.equal(us.continentCode, 'NA');
+    assert.equal(us.regionCode, 'CA');
+    assert.equal(String(us.connection.asn), '15169');
+    assert.equal(us.connection.org, 'Google LLC');
+    assert.equal(us.security?.isProxy, false);
+    assert.equal(us.timezone.id, 'Unknown'); // multi-zone: no guessed zone
+    const bd = await fetchIPDetails('103.0.0.1');
+    assert.equal(bd.currency?.code, 'BDT');
+    assert.equal(bd.callingCode, '880');
+    assert.equal(bd.timezone.id, 'Asia/Dhaka'); // single-zone country
+    assert.equal(bd.security?.isProxy, true);
+    pass++; console.log('ok - freeipapi fallback maps currency/calling/capital/asn, honest timezone');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+})();
 
 console.log(`\nAll ${pass} tests passed (v2.4.1 DNS Lab included)`);

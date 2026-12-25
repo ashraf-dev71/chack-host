@@ -1,6 +1,6 @@
 {
   "name": "checkhost",
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "Lightweight web-based host, domain, DNS and IP intelligence suite",
   "private": true,
   "type": "module",
