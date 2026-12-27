@@ -15,6 +15,7 @@ import {
   fetchDnsLab, fetchPropagationDetailed, fetchReverse, fetchCustomResolver,
   type DnsLabResult,
 } from '../services/dnsLabService';
+import { copyText } from './copyText';
 
 /* DNS Lab — dedicated page, English only (user instruction).
    The rest of the site keeps its language toggle untouched. */
@@ -139,6 +140,21 @@ function HealthRing({ score }: { score: number | null }) {
   );
 }
 
+/** Defensive: services may add cached/implausible/note fields to speed rows. */
+function speedNote(entry: unknown): string {
+  const e = entry as { cached?: boolean; implausible?: boolean; note?: string; warning?: string } | null;
+  if (!e) return '';
+  if (typeof e.note === 'string' && e.note.trim()) return e.note.trim();
+  if (typeof e.warning === 'string' && e.warning.trim()) return e.warning.trim();
+  if (e.implausible) return 'Implausibly fast — likely a cached answer, not real network speed.';
+  if (e.cached) return 'Likely cached — treat as a floor, not raw resolver speed.';
+  return '';
+}
+function sampleMs(v: unknown): string {
+  const n = typeof v === 'number' ? v : (v as { ms?: number } | null)?.ms;
+  return typeof n === 'number' && Number.isFinite(n) ? `${Math.round(n)} ms` : 'unknown';
+}
+
 export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   key?: string;
   /** Explicit ?domain= from the URL — always wins when present. */
@@ -165,7 +181,14 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   const [tab, setTab] = useState<TabId>('records');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [copiedKey, setCopiedKey] = useState('');
-  const [copyFailed, setCopyFailed] = useState(false);
+  const [toast, setToast] = useState('');
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 2600);
+  }, []);
+  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
   const [rawModal, setRawModal] = useState<{ title: string; json: string } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [snapshots, setSnapshots] = useState<DnsSnapshot[]>(() => {
@@ -229,7 +252,10 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        document.getElementById('dns-lab-domain')?.focus();
+        const el = document.getElementById('dns-lab-domain') as HTMLInputElement | null;
+        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el?.focus();
+        el?.select();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -292,16 +318,15 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   }, [rawModal, closeRaw]);
 
   const copy = useCallback(async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyText(text);
+    if (ok) {
       setCopiedKey(key);
-      setCopyFailed(false);
+      showToast('Copied to clipboard');
       window.setTimeout(() => setCopiedKey(''), 2000);
-    } catch {
-      setCopyFailed(true);
-      window.setTimeout(() => setCopyFailed(false), 2500);
+    } else {
+      showToast('Copy failed — your browser blocked clipboard access.');
     }
-  }, []);
+  }, [showToast]);
 
   const runReverseOnly = useCallback(async (ip: string) => {
     const seq = ++reverseSeqRef.current;
@@ -657,6 +682,12 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 {propagationHeadline(result.propagation)}
                 {' '}· {result.propagation.responded}/4 resolvers responded
               </p>
+              {result.propagation.hasRecords && !result.propagation.hasMajority && (
+                <p className="text-xs text-amber-700 mt-1">
+                  No majority — resolvers disagree right now (same wording as the
+                  Propagation tab and dashboard). Not 0%, not proof of a failure.
+                </p>
+              )}
             </section>
             <section className={card}>
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">Fastest resolver</p>
@@ -664,7 +695,8 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 {fastest ? `${Math.round(fastest.medianMs!)} ms` : 'Unknown'}
               </p>
               <p className="text-xs text-slate-500 mt-2">
-                {fastest ? `${fastest.resolver} (median, incl. HTTP overhead)` : 'No resolver responded'}
+                {fastest ? `${fastest.resolver} (median of samples, incl. HTTP overhead)` : 'No resolver responded'}
+                {fastest && speedNote(fastest) ? ` · ${speedNote(fastest)}` : ''}
               </p>
             </section>
           </div>
@@ -698,7 +730,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               BIMI: {result.email.bimi.status} · MTA-STS: {result.email.mtaSts.status} · TLS-RPT: {result.email.tlsRpt.status}</p>)}
             <h2>Resolver speed (median, incl. HTTP overhead)</h2>
             <ul>{result.speed.map((x) => (
-              <li key={x.resolver}>{x.resolver}: {x.medianMs === null ? 'no response' : `${Math.round(x.medianMs)} ms`}</li>
+              <li key={x.resolver}>{x.resolver}: {x.medianMs === null ? 'no response' : `${Math.round(x.medianMs)} ms median`}{speedNote(x) ? ` — ${speedNote(x)}` : ''}</li>
             ))}</ul>
             <h2>Propagation (A)</h2>
             <p>{propagationHeadline(result.propagation)} · {result.propagation.responded}/4 resolvers responded.</p>
@@ -725,14 +757,14 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 setTab(id);
                 tabRefs.current[id]?.focus();
               }}
-              className="dns-tabs flex gap-1.5 overflow-x-auto w-full min-w-0 flex-1 pb-1">
+              className="dns-tabs flex gap-1.5 overflow-x-auto lg:flex-wrap lg:overflow-x-visible w-full min-w-0 flex-1 px-1 pt-1 pb-2.5 scroll-px-2 snap-x">
               {TABS.map(({ id, label }) => (
                 <button key={id} role="tab" aria-selected={tab === id} type="button"
                   tabIndex={tab === id ? 0 : -1}
                   ref={(el) => { tabRefs.current[id] = el; }}
                   onClick={() => setTab(id)}
                   style={{ minHeight: 44 }}
-                  className={`lab-tab-btn flex-none shrink-0 min-h-11 px-4 rounded-full text-sm font-bold whitespace-nowrap cursor-pointer border ${
+                  className={`lab-tab-btn flex-none shrink-0 snap-start min-h-11 px-4 rounded-full text-sm font-bold whitespace-nowrap cursor-pointer border ${
                     tab === id
                       ? 'btn-gradient text-white border-transparent shadow-md shadow-violet-500/25'
                       : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -743,11 +775,11 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => window.print()} className={`${ghostBtn} ml-auto`}>
+            <button type="button" onClick={() => window.print()} className={`${ghostBtn} ml-auto shrink-0`}>
               <Printer className="h-4 w-4" /> Print / Save PDF
             </button>
           </div>
-          {copyFailed && <p role="alert" className="text-xs text-rose-700">Copy failed — your browser blocked clipboard access.</p>}
+          {/* copy feedback is the toast rendered at page end */}
 
           {tab === 'records' && (
             <section className={`${card} print:hidden`}>
@@ -817,7 +849,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                               TTL {formatTtl(ttlRemaining(a.ttl, r.fetchedAt, now))}
                             </span>
                             <button type="button" aria-label={`Copy ${type} record value`}
-                              className="no-print grid place-items-center h-10 w-10 shrink-0 rounded-lg hover:bg-slate-100 cursor-pointer"
+                              className="no-print grid place-items-center h-10 w-10 shrink-0 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
                               onClick={() => void copy(`val-${type}-${i}`, a.data)}>
                               {copiedKey === `val-${type}-${i}`
                                 ? <span className="lab-pop"><Check className="h-4 w-4 text-emerald-600" /></span>
@@ -1050,9 +1082,14 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                           {s.medianMs === null ? 'no response' : `${Math.round(s.medianMs)} ms median`}
                         </span>
                         <span className="text-xs text-slate-500">
-                          samples: {s.samples.length ? s.samples.map((v) => `${v}ms`).join(', ') : 'none'}
+                          median of samples: {s.samples.length ? s.samples.map(sampleMs).join(', ') : 'none'}
                           {s.errors > 0 && ` · ${s.errors} failed`}
                         </span>
+                        {speedNote(s) && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            {speedNote(s)}
+                          </span>
+                        )}
                       </div>
                       <div className="h-2 rounded-full bg-slate-100 overflow-hidden mt-2" aria-hidden="true">
                         <div className="h-full rounded-full lab-bar-grow" style={{
@@ -1392,6 +1429,13 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full">{rawModal.json}</pre>
             </div>
           </div>
+        </div>
+      )}
+      {toast && (
+        <div role="status" aria-live="polite"
+          className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
+          <Check className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span className="break-words">{toast}</span>
         </div>
       )}
     </main>

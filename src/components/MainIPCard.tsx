@@ -16,6 +16,7 @@ import {
 import { IPDetails, LatencyTestResult } from '../types';
 import { displayDomain, pick, t, type Lang } from '../i18n';
 import { sparklineBars } from '../services/proLogic';
+import { copyWithToast } from './copyText';
 
 interface MainIPCardProps {
   details: IPDetails;
@@ -24,6 +25,7 @@ interface MainIPCardProps {
   latencySamples?: number[];
   onOpenRawJson: () => void;
   onRetestLatency: () => void;
+  isRetestingLatency?: boolean;
   lang?: Lang;
 }
 
@@ -34,6 +36,7 @@ export function MainIPCard({
   latencySamples = [],
   onOpenRawJson,
   onRetestLatency,
+  isRetestingLatency = false,
   lang = 'en',
 }: MainIPCardProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
@@ -42,6 +45,23 @@ export function MainIPCard({
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const copyTimer = useRef<number | undefined>(undefined);
+  const [flagImgFailed, setFlagImgFailed] = useState(false);
+  useEffect(() => { setFlagImgFailed(false); }, [details.countryFlagSvg]);
+  // Live clock in the result's timezone (ticks every second).
+  const [clockNow, setClockNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setClockNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const liveLocalTime = (() => {
+    try {
+      if (!details.timezone.id) return '';
+      return new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-US', {
+        timeZone: details.timezone.id,
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+      }).format(clockNow);
+    } catch { return ''; }
+  })();
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
   const markCopied = (setter: (value: boolean) => void) => {
     window.clearTimeout(copyTimer.current);
@@ -55,29 +75,28 @@ export function MainIPCard({
     copyTimer.current = window.setTimeout(() => setCopyFailed(false), 2500);
   };
 
-  const handleCopyIP = async () => {
-    try {
-      await navigator.clipboard.writeText(details.ip);
-      markCopied(setCopiedIP);
-    } catch {
-      markCopyFailed();
-    }
+  const copyToast = async (text: string, setter: (v: boolean) => void, what: string) => {
+    const ok = await copyWithToast(text, `${what} ${L('copied', 'কপি হয়েছে')}`, t(lang, 'copyFailedToast'));
+    if (ok) markCopied(setter); else markCopyFailed();
   };
+  const handleCopyIP = () => void copyToast(details.ip, setCopiedIP, L('IP address', 'IP ঠিকানা'));
 
   const handleCopySummary = async () => {
+    const unknown = L('Unknown', 'অজানা');
+    const coords = details.latitude !== null && details.longitude !== null &&
+      !(details.latitude === 0 && details.longitude === 0)
+      ? `${details.latitude}, ${details.longitude}`
+      : unknown;
+    const place = [details.city, details.region, details.country]
+      .map((v) => (v && v.trim() ? v : unknown)).join(', ');
     const summary = `${details.queriedDomain ? `${L('Queried Domain', 'খোঁজা ডোমেইন')}: ${details.queriedDomain}\n` : ''}${L('IP Address', 'IP ঠিকানা')}: ${details.ip} (${details.type})
-${L('Location', 'অবস্থান')}: ${details.city}, ${details.region}, ${details.country} (${details.countryCode})
-${L('Coordinates', 'স্থানাঙ্ক')}: ${details.latitude}, ${details.longitude}
-ISP / ${L('Org', 'প্রতিষ্ঠান')}: ${details.connection.isp || details.connection.org || L('Unknown', 'অজানা')}
-ASN: ${details.connection.asn || L('N/A', 'প্রযোজ্য নয়')}
-${L('Timezone', 'টাইমজোন')}: ${details.timezone.id} (${details.timezone.utc || 'UTC'})
+${L('Location', 'অবস্থান')}: ${place}${details.countryCode ? ` (${details.countryCode})` : ''}
+${L('Coordinates', 'স্থানাঙ্ক')}: ${coords}
+ISP / ${L('Org', 'প্রতিষ্ঠান')}: ${details.connection.isp || details.connection.org || unknown}
+ASN: ${details.connection.asn ? `AS${details.connection.asn}` : unknown}
+${L('Timezone', 'টাইমজোন')}: ${details.timezone.id || unknown} (${details.timezone.utc || 'UTC'})
 ${L('Source', 'উৎস')}: ${details.source}`;
-    try {
-      await navigator.clipboard.writeText(summary);
-      markCopied(setCopiedSummary);
-    } catch {
-      markCopyFailed();
-    }
+    await copyToast(summary, setCopiedSummary, L('Summary', 'সারাংশ'));
   };
 
   const hasSecurityThreat = details.security?.isProxy || details.security?.isVpn || details.security?.isTor;
@@ -129,12 +148,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                 </h1>
                 <button
                   id="copy-domain-btn"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(details.queriedDomain || '');
-                      markCopied(setCopiedDomain);
-                    } catch { markCopyFailed(); }
-                  }}
+                  onClick={() => void copyToast(details.queriedDomain || '', setCopiedDomain, L('Domain', 'ডোমেইন'))}
                   className={`grid h-11 w-11 place-items-center rounded-xl border transition-all cursor-pointer ${
                     copiedDomain
                       ? 'bg-emerald-50 border-emerald-300 text-emerald-700 ring-2 ring-emerald-500/20'
@@ -148,18 +162,22 @@ ${L('Source', 'উৎস')}: ${details.source}`;
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান প্রাপ্ত IP:')}</span>
-                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold flex items-center gap-1.5 whitespace-nowrap">
-                  <span className="h-2 w-2 rounded-full bg-blue-600"></span>
-                  {details.ip}
+                <span className="inline-flex items-stretch overflow-hidden rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold whitespace-nowrap">
+                  <span className="flex items-center gap-1.5 px-2.5 py-1">
+                    <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true"></span>
+                    {details.ip}
+                  </span>
+                  <button
+                    id="copy-primary-ip-btn"
+                    type="button"
+                    onClick={handleCopyIP}
+                    className="flex min-h-10 items-center gap-1 border-l border-blue-200 bg-white/60 px-2.5 font-sans text-[11px] font-bold text-blue-700 hover:bg-white transition-colors cursor-pointer"
+                    title={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')} aria-label={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')}
+                  >
+                    {copiedIP ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    {copiedIP ? L('Copied', 'কপি হয়েছে') : L('Copy', 'কপি')}
+                  </button>
                 </span>
-                <button
-                  id="copy-primary-ip-btn"
-                  onClick={handleCopyIP}
-                  className="grid h-10 w-10 place-items-center rounded-md hover:bg-slate-100 text-slate-600 hover:text-slate-800 transition-colors cursor-pointer"
-                  title={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')} aria-label={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')}
-                >
-                  {copiedIP ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                </button>
               </div>
             </div>
           ) : (
@@ -257,11 +275,21 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <div className="min-w-0">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">{L('Location', 'অবস্থান')}</span>
             <div className="flex items-center gap-2 mt-0.5">
-              <span className="text-xl shrink-0" role="img" aria-label={details.country}>
-                {details.countryFlag || '🌐'}
-              </span>
-              <p className="text-sm font-semibold text-slate-800 break-words" title={`${details.city}, ${details.country}`}>
-                {details.city}, {details.countryCode || details.country}
+              {details.countryFlagSvg && !flagImgFailed ? (
+                <img
+                  src={details.countryFlagSvg}
+                  alt={details.country || details.countryCode || ''}
+                  className="flag-img shrink-0"
+                  loading="lazy"
+                  onError={() => setFlagImgFailed(true)}
+                />
+              ) : (
+                <span className="text-xl shrink-0" role="img" aria-label={details.country}>
+                  {details.countryFlag || '🌐'}
+                </span>
+              )}
+              <p className="text-sm font-semibold text-slate-800 break-words" title={`${details.city || L('Unknown', 'অজানা')}, ${details.country || L('Unknown', 'অজানা')}`}>
+                {details.city || L('Unknown', 'অজানা')}, {details.countryCode || details.country || L('Unknown', 'অজানা')}
               </p>
             </div>
             <p className="text-xs text-slate-500 break-words mt-0.5">
@@ -296,8 +324,12 @@ ${L('Source', 'উৎস')}: ${details.source}`;
             <p className="text-[13px] font-semibold text-slate-800 break-words mt-0.5" title={details.timezone.id}>
               {details.timezone.id}
             </p>
-            <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
-              {details.timezone.currentTime ? details.timezone.currentTime : `UTC ${details.timezone.utc || '+00:00'}`}
+            <p className="text-xs font-mono text-slate-500 truncate mt-0.5" aria-live="off">
+              {liveLocalTime
+                ? `${liveLocalTime} · UTC ${details.timezone.utc || '+00:00'}`
+                : details.timezone.currentTime
+                  ? details.timezone.currentTime
+                  : `UTC ${details.timezone.utc || '+00:00'}`}
             </p>
           </div>
         </div>
@@ -309,13 +341,23 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">{L('Edge Latency', 'Edge লেটেন্সি')}</span>
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                {details.queriedDomain
+                  ? L('Your connection latency', 'আপনার কানেকশনের লেটেন্সি')
+                  : L('Edge Latency', 'Edge লেটেন্সি')}
+              </span>
               <button
+                type="button"
                 onClick={onRetestLatency}
-                className="inline-flex min-h-10 items-center px-2 -mr-2 text-[11px] text-blue-700 hover:underline cursor-pointer font-semibold"
+                disabled={isRetestingLatency}
+                aria-busy={isRetestingLatency || undefined}
+                className="inline-flex min-h-10 items-center gap-1.5 px-2.5 -mr-2 rounded-lg text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 cursor-pointer font-bold disabled:opacity-60 disabled:cursor-wait"
                 title={L('Retest ping latency', 'পিং লেটেন্সি আবার পরীক্ষা')}
               >
-                {L('Retest', 'আবার পরীক্ষা')}
+                {isRetestingLatency && (
+                  <span className="h-3 w-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                )}
+                {isRetestingLatency ? L('Testing…', 'পরীক্ষা হচ্ছে…') : L('Retest', 'আবার পরীক্ষা')}
               </button>
             </div>
             <div className="flex items-center gap-2 mt-0.5">
@@ -328,7 +370,11 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               ) : (
                 <span className="text-xs text-slate-500 font-mono">{L('Check below', 'নিচে দেখুন')}</span>
               )}
-              <span className="text-[11px] text-slate-500 whitespace-nowrap">Cloudflare Edge</span>
+              <span className="text-[11px] text-slate-500">
+                {details.queriedDomain
+                  ? L(`from your browser to Cloudflare — not ${displayDomain(details.queriedDomain)}'s speed`, `আপনার ব্রাউজার থেকে Cloudflare পর্যন্ত — ${displayDomain(details.queriedDomain)}-এর গতি নয়`)
+                  : L('Cloudflare Edge', 'Cloudflare Edge')}
+              </span>
             </div>
             {sparklineBars(latencySamples).length > 1 ? (
               <div className="latency-spark" role="img" aria-label={`${t(lang, 'latencyHistory')}: ${latencySamples.join(', ')} ms`}>

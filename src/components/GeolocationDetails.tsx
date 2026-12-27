@@ -21,6 +21,8 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
   const L = (en: string, bn: string) => pick(lang, en, bn);
   // Live ticking clock for timezone
   const [localTime, setLocalTime] = useState<string>('');
+  const [flagImgFailed, setFlagImgFailed] = useState(false);
+  useEffect(() => { setFlagImgFailed(false); }, [details.countryFlagSvg]);
 
   useEffect(() => {
     const updateTime = () => {
@@ -58,9 +60,21 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
       label: L('Country & Code', 'দেশ ও কোড'),
       val: (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-          <span>{details.countryFlag}</span>
-          <span>{details.country}</span>
-          <span className="text-xs font-mono text-slate-500">({details.countryCode})</span>
+          {details.countryFlagSvg && !flagImgFailed ? (
+            <img
+              src={details.countryFlagSvg}
+              alt={details.country || details.countryCode || ''}
+              className="flag-img shrink-0"
+              loading="lazy"
+              onError={() => setFlagImgFailed(true)}
+            />
+          ) : details.countryFlag ? (
+            <span role="img" aria-label={details.country}>{details.countryFlag}</span>
+          ) : null}
+          <span>{details.country || L('Unknown', 'অজানা')}</span>
+          {details.countryCode && (
+            <span className="text-xs font-mono text-slate-500">({details.countryCode})</span>
+          )}
         </span>
       ),
       sub: details.continent ? `${L('Continent', 'মহাদেশ')}: ${details.continent}` : undefined,

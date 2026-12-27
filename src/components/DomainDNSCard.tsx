@@ -12,7 +12,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 import type { DomainDNSData, DnsSecurityItem } from '../types';
-import { displayDomain, pick, type Lang } from '../i18n';
+import { displayDomain, pick, t, type Lang } from '../i18n';
+import { copyText, showToast } from './copyText';
 
 interface DomainDNSCardProps {
   dnsData: DomainDNSData;
@@ -40,13 +41,15 @@ export function DomainDNSCard({
 
   const handleCopy = async (text: string, key: string) => {
     window.clearTimeout(copyTimer.current);
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyText(text);
+    if (ok) {
       setCopiedKey(key);
       setCopyFailedKey(null);
-    } catch {
+      showToast(t(lang, 'copiedToast'));
+    } else {
       setCopiedKey(null);
       setCopyFailedKey(key);
+      showToast(t(lang, 'copyFailedToast'), { kind: 'error' });
     }
     copyTimer.current = window.setTimeout(() => { setCopiedKey(null); setCopyFailedKey(null); }, 2500);
   };
@@ -73,14 +76,13 @@ export function DomainDNSCard({
     }
 
     window.clearTimeout(copyTimer.current);
-    try {
-      await navigator.clipboard.writeText(lines.join('\n'));
-      setCopiedZone(true);
-      setZoneCopyFailed(false);
-    } catch {
-      setCopiedZone(false);
-      setZoneCopyFailed(true);
-    }
+    const ok = await copyText(lines.join('\n'));
+    setCopiedZone(ok);
+    setZoneCopyFailed(!ok);
+    showToast(
+      ok ? L('DNS zone copied to clipboard', 'DNS জোন ক্লিপবোর্ডে কপি হয়েছে') : t(lang, 'copyFailedToast'),
+      { kind: ok ? 'success' : 'error' },
+    );
     copyTimer.current = window.setTimeout(() => { setCopiedZone(false); setZoneCopyFailed(false); }, 2500);
   };
 
@@ -166,7 +168,7 @@ export function DomainDNSCard({
           <div className="relative">
             <img 
               src={faviconUrl} 
-              alt={dnsData.domain}
+              alt="" aria-hidden="true"
               className="h-10 w-10 rounded-xl p-1.5 bg-white border border-slate-200 shadow-xs object-contain"
               onError={(e) => {
                 (e.target as HTMLElement).style.display = 'none';
@@ -193,10 +195,11 @@ export function DomainDNSCard({
                 <Server className="h-3.5 w-3.5 text-blue-600" />
                 {L('Primary IP', 'প্রধান IP')}: <b className="font-mono text-slate-800">{primaryIP}</b>
               </span>
-              {dnsData.httpStatus && (
-                <span className="flex items-center gap-1">
+              {dnsData.httpStatus && typeof dnsData.httpStatus.latencyMs === 'number' && (
+                <span className="flex items-center gap-1" title={L('Measured from your browser to this site — your connection speed to it, not the server\'s own speed', 'আপনার ব্রাউজার থেকে এই সাইট পর্যন্ত মাপা — সাইটে আপনার কানেকশনের গতি, সার্ভারের নিজের গতি নয়')}>
                   <Activity className="h-3.5 w-3.5 text-emerald-600" />
-                  {dnsData.httpStatus.protocol} {L('Latency', 'লেটেন্সি')}: <b className="font-mono text-emerald-700">{dnsData.httpStatus.latencyMs}ms</b>
+                  <span>{`${dnsData.httpStatus.protocol || 'HTTPS'} ${L('latency from your browser', 'লেটেন্সি (আপনার ব্রাউজার থেকে)')}: `}</span>
+                  <b className="font-mono text-emerald-700">{`${dnsData.httpStatus.latencyMs} ms`}</b>
                 </span>
               )}
             </div>

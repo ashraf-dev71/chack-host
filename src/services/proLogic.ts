@@ -39,6 +39,50 @@ function vcardValue(entity: any, field: string): string | undefined {
   return undefined;
 }
 
+/** Country from one RDAP entity, every shape registries actually publish:
+ *  jCard adr value array (country = index 6), adr as object
+ *  ({country} / {'country-name'}), a plain entity.country field, or a
+ *  nested sub-entity. Returns undefined when none is published — the
+ *  caller must keep that as honest unknown, never guess. */
+export function rdapEntityCountry(entity: any): string | undefined {
+  if (!entity || typeof entity !== 'object') return undefined;
+  const direct = asString(entity.country) || asString(entity.countryCode) ||
+    asString(entity.registrantCountry);
+  if (direct) return direct;
+  const arr = entity?.vcardArray?.[1];
+  if (Array.isArray(arr)) {
+    for (const item of arr) {
+      if (!Array.isArray(item) || item[0] !== 'adr') continue;
+      const value = item[3];
+      if (Array.isArray(value)) {
+        const country = asString(value[6]);
+        if (country) return country;
+      } else if (value && typeof value === 'object') {
+        const country = asString(value.country) || asString(value['country-name']) ||
+          asString(value.countryName);
+        if (country) return country;
+      } else if (typeof value === 'string' && value.trim()) {
+        // Free-form adr string: only trust a trailing 2-letter code token.
+        const tail = value.trim().split(/[\s,;]+/).pop() || '';
+        if (/^[A-Za-z]{2}$/.test(tail)) return tail.toUpperCase();
+      }
+      // jCard params can also carry cc: ["adr", {"cc":"BD"}, "text", [...]]
+      const cc = asString(item[1]?.cc);
+      if (cc) return cc;
+    }
+  }
+  const nested = Array.isArray(entity.entities) ? entity.entities : [];
+  for (const sub of nested) {
+    const country = rdapEntityCountry(sub);
+    if (country) return country;
+  }
+  return undefined;
+}
+
+function entityByRole(entities: any[], role: string): any {
+  return entities.find((e: any) => hasRole(e, role));
+}
+
 function eventDate(events: any, action: string): string | undefined {
   if (!Array.isArray(events)) return undefined;
   const found = events.find((e: any) => e?.eventAction === action);
@@ -47,8 +91,18 @@ function eventDate(events: any, action: string): string | undefined {
 
 export function parseRdapDomain(data: any, query: string, now: Date = new Date()): RdapInfo {
   const entities = Array.isArray(data?.entities) ? data.entities : [];
-  const registrarEntity = entities.find((e: any) => hasRole(e, 'registrar'));
+  const registrarEntity = entityByRole(entities, 'registrar');
+  const registrantEntity = entityByRole(entities, 'registrant');
   const expiresAt = eventDate(data?.events, 'expiration');
+  // WHOIS country was always "—" because only data.country was read and
+  // domain RDAP rarely has it: the country lives in the registrant
+  // entity's vcard adr. Fallback order: registrant → administrative →
+  // technical → registrar. None published = honest unknown.
+  const registrantCountry = rdapEntityCountry(registrantEntity) ||
+    rdapEntityCountry(entityByRole(entities, 'administrative')) ||
+    rdapEntityCountry(entityByRole(entities, 'technical'));
+  const registrarCountry = rdapEntityCountry(registrarEntity);
+  const country = registrantCountry || registrarCountry || asString(data?.country);
   return {
     kind: 'domain',
     query,
@@ -57,6 +111,13 @@ export function parseRdapDomain(data: any, query: string, now: Date = new Date()
     registrar:
       vcardValue(registrarEntity, 'fn') ||
       (asString(registrarEntity?.handle) ? `Registrar IANA ID ${asString(registrarEntity?.handle)}` : undefined),
+    registrantOrg: vcardValue(registrantEntity, 'org') || vcardValue(registrantEntity, 'fn'),
+    country,
+    countrySource: registrantCountry ? 'registrant'
+      : registrarCountry ? 'registrar'
+      : country ? 'network' : 'unknown',
+    registrantCountry,
+    registrarCountry,
     registeredAt: eventDate(data?.events, 'registration'),
     expiresAt,
     lastChangedAt: eventDate(data?.events, 'last changed'),
@@ -75,18 +136,24 @@ export function parseRdapDomain(data: any, query: string, now: Date = new Date()
 
 export function parseRdapIp(data: any, query: string): RdapInfo {
   const entities = Array.isArray(data?.entities) ? data.entities : [];
-  const registrant = entities.find((e: any) => hasRole(e, 'registrant'));
+  const registrant = entityByRole(entities, 'registrant');
   const range =
     asString(data?.startAddress) && asString(data?.endAddress)
       ? `${asString(data.startAddress)} – ${asString(data.endAddress)}`
       : undefined;
+  const networkCountry = asString(data?.country);
+  const registrantCountry = rdapEntityCountry(registrant) ||
+    entities.map(rdapEntityCountry).find(Boolean);
+  const country = networkCountry || registrantCountry;
   return {
     kind: 'ip',
     query,
     handle: asString(data?.handle),
     name: asString(data?.name),
-    registrantOrg: vcardValue(registrant, 'fn') || asString(registrant?.handle),
-    country: asString(data?.country),
+    registrantOrg: vcardValue(registrant, 'org') || vcardValue(registrant, 'fn') || asString(registrant?.handle),
+    country,
+    countrySource: networkCountry ? 'network' : registrantCountry ? 'registrant' : 'unknown',
+    registrantCountry,
     registeredAt: eventDate(data?.events, 'registration'),
     lastChangedAt: eventDate(data?.events, 'last changed'),
     status: asStringArray(data?.status),
@@ -247,8 +314,62 @@ export function parseCaaRecord(raw: string): CaaRecord {
   return { flags: Number(m[1]), tag: m[2].toLowerCase(), value: m[3], raw };
 }
 
+/* ---------- TXT normalisation ----------
+   DoH JSON returns TXT as quoted character-strings: `"chunk1" "chunk2"`.
+   Joining the chunks is the record. Some resolvers also surface stray
+   short base64 fragments as standalone TXT answers (seen in the wild:
+   'Z29vZ2xl' = base64 "google") — junk that pollutes the TXT list.
+   Junk rule (deliberately narrow, so legit records survive):
+   a STANDALONE token of 4–8 chars, pure base64 alphabet (optional =
+   padding), containing a digit or mixed case, that base64-decodes to a
+   short printable ASCII word. Anything with '=', ';', ':', '.', '-',
+   '_' or a space is a real record (SPF/DMARC/DKIM/verification tokens
+   all carry such marks or are far longer) and is never dropped. */
+export function isTxtJunkFragment(value: string): boolean {
+  const token = String(value || '').trim();
+  if (token.length < 4 || token.length > 8) return false;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(token)) return false;
+  if (!/\d/.test(token) && !(/[a-z]/.test(token) && /[A-Z]/.test(token))) return false;
+  const core = token.replace(/=+$/, '');
+  if (core.length % 4 === 1) return false; // impossible base64 length
+  try {
+    const padded = core + '='.repeat((4 - (core.length % 4)) % 4);
+    const decoded = typeof atob === 'function'
+      ? atob(padded)
+      : Buffer.from(padded, 'base64').toString('binary');
+    return decoded.length >= 3 && /^[\x20-\x7e]+$/.test(decoded) &&
+      /^[A-Za-z0-9 ._-]+$/.test(decoded);
+  } catch {
+    return false;
+  }
+}
+
+/** Normalise one raw DoH TXT answer; null = junk fragment / empty. */
+export function normalizeTxtRecord(raw: string): string | null {
+  let value = String(raw || '').trim();
+  // Join quoted chunks: "a" "b" -> ab (also \" escapes inside chunks).
+  if (value.includes('"')) {
+    const chunks = [...value.matchAll(/"((?:\\.|[^"\\])*)"/g)].map((m) =>
+      m[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\'),
+    );
+    value = chunks.length ? chunks.join('') : value.replace(/"\s+"/g, '').replace(/^"|"$/g, '');
+  }
+  value = value.trim();
+  if (!value || isTxtJunkFragment(value)) return null;
+  return value;
+}
+
+export function normalizeTxtRecords(records: string[]): string[] {
+  const out: string[] = [];
+  for (const raw of records || []) {
+    const value = normalizeTxtRecord(raw);
+    if (value && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
 function cleanTxt(txt: string): string {
-  return String(txt || '').replace(/"\s+"/g, '').replace(/^"|"$/g, '').trim();
+  return normalizeTxtRecord(txt) || '';
 }
 
 export function parseSpf(txtRecords: string[]): DnsSecurityItem {
@@ -531,6 +652,8 @@ export function normalizeAnswerSet(answers: string[]): string {
     ...new Set(
       answers.map((raw) => {
         const cleaned = String(raw || '').trim().replace(/"\s+"/g, '').replace(/^"|"$/g, '').replace(/\s+/g, ' ');
+        // Stray base64 TXT fragments must not split an otherwise-equal set.
+        if (isTxtJunkFragment(cleaned)) return '';
         const tokens = cleaned.split(' ');
         // MX: "010 mail.example.com." === "10 mail.example.com"
         const mx = cleaned.match(/^(\d+)\s+(\S+)$/);
@@ -566,7 +689,7 @@ export function normalizeAnswerSet(answers: string[]): string {
           return stripDot(cleaned.toLowerCase());
         }
         return cleaned;
-      }),
+      }).filter(Boolean),
     ),
   ].sort().join('|');
 }
@@ -659,6 +782,23 @@ export function propagationHeadline(
     : `No majority — answers differ (largest group ${s.largestCount}/${s.responded}, ${s.percent}% share; often normal for anycast/CDN)`;
 }
 
+/** The one resolver set both the dashboard and DNS Lab propagation use.
+ *  Same names, same order, same verdict logic — the two surfaces must
+ *  never contradict each other. URLs live in proService DOH_RESOLVERS;
+ *  dnsLabService LAB_RESOLVERS is an alias of that same array. */
+export const PROPAGATION_RESOLVER_NAMES = ['Google', 'Cloudflare', 'AliDNS', 'DNS.SB'] as const;
+
+/** Shared propagation verdict: summary + honest headline in one call.
+ *  Dashboard and Lab both render `headline` verbatim (no-majority
+ *  wording included) instead of inventing their own percentage text. */
+export function propagationVerdict(
+  results: PropagationResult[],
+  lang: 'en' | 'bn' = 'en',
+): { summary: PropagationSummary; headline: string } {
+  const summary = propagationSummary(results);
+  return { summary, headline: propagationHeadline(summary, lang) };
+}
+
 /* ---------- Subdomains from CT logs ---------- */
 export function extractSubdomains(names: string[], domain: string): string[] {
   const root = domain.toLowerCase().replace(/\.$/, '');
@@ -682,6 +822,8 @@ export interface EmailScoreItem {
   points: number;
   max: number;
   fix?: string;
+  /** 'warn' = softened item (e.g. DKIM missing but SPF+DMARC pass). */
+  status?: 'pass' | 'warn' | 'fail' | 'unknown';
 }
 
 export function emailScore(input: {
@@ -707,6 +849,10 @@ export function emailScore(input: {
   knownCount: number;
   totalCount: number;
   partial: boolean;
+  /** Honest headline; missing DKIM is a warning, not a failure, when
+   *  SPF + DMARC both pass. */
+  headline: string;
+  dkimSoftened: boolean;
 } {
   const bn = input.lang === 'bn';
   const L = (en: string, bnText: string) => (bn ? bnText : en);
@@ -728,6 +874,8 @@ export function emailScore(input: {
     });
   }
 
+  let spfPointsTotal: number | null = null;
+  let dmarcPointsTotal: number | null = null;
   if (input.spfKnown !== false) {
     let spfPoints = 0;
     let spfFix: string | undefined = L('Add an SPF TXT record (v=spf1 ... -all).', 'SPF TXT রেকর্ড যোগ করুন (v=spf1 ... -all)।');
@@ -744,6 +892,7 @@ export function emailScore(input: {
         spfFix = L('Multiple/invalid SPF records can make receivers reject mail; keep exactly one valid record.', 'একাধিক/অবৈধ SPF রেকর্ডে মেইল বাতিল হতে পারে; ঠিক একটি বৈধ রেকর্ড রাখুন।');
       }
     }
+    spfPointsTotal = spfPoints;
     items.push({ label: 'SPF', points: spfPoints, max: 25, fix: spfFix });
   }
 
@@ -762,15 +911,28 @@ export function emailScore(input: {
       else if (policy === 'none') { dmarcPoints = 10; dmarcFix = L('DMARC p=none only monitors; move to quarantine/reject.', 'DMARC p=none শুধু পর্যবেক্ষণ করে; quarantine/reject-এ যান।'); }
       else { dmarcPoints = 5; dmarcFix = L('DMARC record is invalid or incomplete; keep one record with p=quarantine or p=reject.', 'DMARC রেকর্ডটি অবৈধ বা অসম্পূর্ণ; p=quarantine বা p=reject সহ একটি রেকর্ড রাখুন।'); }
     }
+    dmarcPointsTotal = dmarcPoints;
     items.push({ label: 'DMARC', points: dmarcPoints, max: 25, fix: dmarcFix });
   }
 
+  // Missing DKIM used to zero 20 points and headline as a failure even
+  // with strict SPF + enforcing DMARC. That over-penalises: many senders
+  // sign with a custom selector we cannot see. When SPF passes
+  // (-all/~all, >=18) AND DMARC enforces (quarantine/reject, >=20),
+  // missing DKIM is a warning at half points, not a fail.
+  const spfPass = spfPointsTotal !== null && spfPointsTotal >= 18;
+  const dmarcPass = dmarcPointsTotal !== null && dmarcPointsTotal >= 20;
+  const dkimSoftened = !input.nullMx && input.dkimFound === false && spfPass && dmarcPass;
   if (!input.nullMx && input.dkimFound !== null) {
     items.push({
       label: L('DKIM (common selectors)', 'DKIM (সাধারণ সিলেক্টর)'),
-      points: input.dkimFound ? 20 : 0,
+      points: input.dkimFound ? 20 : dkimSoftened ? 10 : 0,
       max: 20,
-      fix: input.dkimFound ? undefined : L('Enable DKIM signing in your mail provider (a custom selector may exist that we cannot see).', 'মেইল প্রোভাইডারে DKIM সাইনিং চালু করুন (কাস্টম সিলেক্টর থাকলে তা এখানে দেখা নাও যেতে পারে)।'),
+      status: input.dkimFound ? 'pass' : dkimSoftened ? 'warn' : 'fail',
+      fix: input.dkimFound ? undefined
+        : dkimSoftened
+          ? L('No DKIM key found for common selectors — a warning, not a failure, because SPF and DMARC both pass. Enable DKIM signing (or check for a custom selector) to complete the setup.', 'সাধারণ সিলেক্টরে DKIM কী পাওয়া যায়নি — SPF ও DMARC দুটোই পাস থাকায় এটি সতর্কতা, ব্যর্থতা নয়। সেটআপ সম্পূর্ণ করতে DKIM সাইনিং চালু করুন (বা কাস্টম সিলেক্টর আছে কিনা দেখুন)।')
+          : L('Enable DKIM signing in your mail provider (a custom selector may exist that we cannot see).', 'মেইল প্রোভাইডারে DKIM সাইনিং চালু করুন (কাস্টম সিলেক্টর থাকলে তা এখানে দেখা নাও যেতে পারে)।'),
     });
   }
 
@@ -788,9 +950,19 @@ export function emailScore(input: {
   // Rescaling a tiny known subset to /100 invents confidence: with less
   // than half the weight known the honest score is "not enough data".
   const score = available < 50 ? null : Math.round((earned / available) * 100);
+  const headline = score === null
+    ? L('Not enough checks could be verified to score email setup.', 'ইমেইল সেটআপ স্কোর করার মতো যথেষ্ট চেক যাচাই করা যায়নি।')
+    : dkimSoftened
+      ? L('SPF and DMARC pass; DKIM not found for common selectors (warning only).', 'SPF ও DMARC পাস; সাধারণ সিলেক্টরে DKIM পাওয়া যায়নি (শুধু সতর্কতা)।')
+      : score >= 80
+        ? L('Email authentication looks strong.', 'ইমেইল অথেনটিকেশন শক্তিশালী মনে হচ্ছে।')
+        : score >= 50
+          ? L('Email authentication is partly set up — see fixes below.', 'ইমেইল অথেনটিকেশন আংশিক সেটআপ করা — নিচের ফিক্সগুলো দেখুন।')
+          : L('Email authentication needs work — see fixes below.', 'ইমেইল অথেনটিকেশনে কাজ দরকার — নিচের ফিক্সগুলো দেখুন।');
   return {
     score, items, earned, available,
     knownCount: items.filter((i) => i.max > 0).length, totalCount: 5, partial: available < 100,
+    headline, dkimSoftened,
   };
 }
 
@@ -1271,6 +1443,7 @@ export class LookupError extends Error {
 /* ---------- Security banner wording (name only what is true) ---------- */
 export function securityVerdict(security?: {
   isProxy?: boolean; isVpn?: boolean; isTor?: boolean; isHosting?: boolean;
+  asnType?: string; hostingSignalSource?: string;
 }): { flagged: string[]; message: string | null } {
   if (!security) return { flagged: [], message: null };
   const flagged: string[] = [];
@@ -1278,12 +1451,27 @@ export function securityVerdict(security?: {
   if (security.isVpn) flagged.push('VPN');
   if (security.isTor) flagged.push('Tor');
   if (security.isHosting) flagged.push('hosting/datacenter');
-  if (flagged.length === 0) return { flagged, message: null };
-  // Hosting alone must never be worded as "signs of proxy".
+  if (flagged.length === 0) {
+    // No provider flags: still give the honest ASN-type line instead of
+    // a bare UNKNOWN, and never claim "clean" from missing data.
+    if (security.asnType && security.asnType !== 'unknown') {
+      return {
+        flagged,
+        message: `Network type: ${security.asnType}. Proxy/VPN/Tor status is unknown — no provider signal was available, so this is not a clean verdict.`,
+      };
+    }
+    return { flagged, message: null };
+  }
+  // Hosting alone must never be worded as "signs of proxy". A heuristic
+  // hosting signal is labelled as a heuristic, not a verdict.
+  const heuristic = security.hostingSignalSource === 'asn-heuristic' ||
+    security.hostingSignalSource === 'known-cloud-asn';
   return {
     flagged,
     message: flagged.length === 1 && flagged[0] === 'hosting/datacenter'
-      ? 'This IP belongs to a hosting/datacenter network (normal for websites and CDNs). No proxy, VPN or Tor signal was detected.'
+      ? heuristic
+        ? 'ASN/org evidence suggests a hosting/datacenter network (heuristic, normal for websites and CDNs). This is not a proxy, VPN or Tor verdict.'
+        : 'This IP belongs to a hosting/datacenter network (normal for websites and CDNs). No proxy, VPN or Tor signal was detected.'
       : `Traffic shows signs of: ${flagged.join(', ')}.`,
   };
 }
@@ -1298,4 +1486,241 @@ export function decodePunycodeLabel(label: string): string {
 /** xn--mnchen-3ya.de -> münchen.de for display; canonical form stays punycode. */
 export function toUnicodeDomain(domain: string): string {
   return String(domain || '').split('.').map(decodePunycodeLabel).join('.');
+}
+
+/* ---------- Country -> currency / calling-code fallback ----------
+   Standard reference data (ISO 4217 / E.164), used only when a geo
+   provider omits currency or calling code but did report the country.
+   That is not a guess about the IP: the country came from the provider.
+   Unknown country code -> undefined (honest N/A), never invented. */
+export const COUNTRY_CURRENCY: Record<string, string> = {
+  BD: 'BDT', US: 'USD', IN: 'INR', GB: 'GBP', PK: 'PKR', NP: 'NPR',
+  LK: 'LKR', BT: 'BTN', MV: 'MVR', AF: 'AFN', MM: 'MMK', TH: 'THB',
+  MY: 'MYR', SG: 'SGD', ID: 'IDR', PH: 'PHP', VN: 'VND', KH: 'KHR',
+  LA: 'LAK', BN: 'BND', CN: 'CNY', HK: 'HKD', TW: 'TWD', JP: 'JPY',
+  KR: 'KRW', MN: 'MNT', AU: 'AUD', NZ: 'NZD', CA: 'CAD', MX: 'MXN',
+  BR: 'BRL', AR: 'ARS', CL: 'CLP', CO: 'COP', PE: 'PEN', VE: 'VES',
+  // Eurozone
+  DE: 'EUR', FR: 'EUR', IT: 'EUR', ES: 'EUR', NL: 'EUR', BE: 'EUR',
+  AT: 'EUR', IE: 'EUR', PT: 'EUR', FI: 'EUR', GR: 'EUR', LU: 'EUR',
+  MT: 'EUR', CY: 'EUR', EE: 'EUR', LV: 'EUR', LT: 'EUR', SK: 'EUR',
+  SI: 'EUR', HR: 'EUR', AD: 'EUR', MC: 'EUR', SM: 'EUR', VA: 'EUR',
+  CH: 'CHF', SE: 'SEK', NO: 'NOK', DK: 'DKK', PL: 'PLN', CZ: 'CZK',
+  HU: 'HUF', RO: 'RON', BG: 'BGN', IS: 'ISK', AL: 'ALL', RS: 'RSD',
+  UA: 'UAH', RU: 'RUB', BY: 'BYN', TR: 'TRY', AE: 'AED', SA: 'SAR',
+  QA: 'QAR', KW: 'KWD', OM: 'OMR', BH: 'BHD', IL: 'ILS', EG: 'EGP',
+  ZA: 'ZAR', NG: 'NGN', KE: 'KES', GH: 'GHS', MA: 'MAD', DZ: 'DZD',
+  TN: 'TND', ET: 'ETB', TZ: 'TZS', UG: 'UGX', KZ: 'KZT', UZ: 'UZS',
+  AZ: 'AZN', GE: 'GEL', AM: 'AMD', IR: 'IRR', IQ: 'IQD', JO: 'JOD',
+  LB: 'LBP', YE: 'YER', FJ: 'FJD', PG: 'PGK',
+};
+
+export const COUNTRY_CALLING_CODE: Record<string, string> = {
+  BD: '880', US: '1', CA: '1', IN: '91', GB: '44', PK: '92', NP: '977',
+  LK: '94', BT: '975', MV: '960', AF: '93', MM: '95', TH: '66',
+  MY: '60', SG: '65', ID: '62', PH: '63', VN: '84', KH: '855',
+  LA: '856', BN: '673', CN: '86', HK: '852', TW: '886', JP: '81',
+  KR: '82', MN: '976', AU: '61', NZ: '64', MX: '52', BR: '55',
+  AR: '54', CL: '56', CO: '57', PE: '51', VE: '58', DE: '49',
+  FR: '33', IT: '39', ES: '34', NL: '31', BE: '32', AT: '43',
+  IE: '353', PT: '351', FI: '358', GR: '30', LU: '352', MT: '356',
+  CY: '357', EE: '372', LV: '371', LT: '370', SK: '421', SI: '386',
+  HR: '385', CH: '41', SE: '46', NO: '47', DK: '45', PL: '48',
+  CZ: '420', HU: '36', RO: '40', BG: '359', IS: '354', AL: '355',
+  RS: '381', UA: '380', RU: '7', BY: '375', TR: '90', AE: '971',
+  SA: '966', QA: '974', KW: '965', OM: '968', BH: '973', IL: '972',
+  EG: '20', ZA: '27', NG: '234', KE: '254', GH: '233', MA: '212',
+  DZ: '213', TN: '216', ET: '251', TZ: '255', UG: '256', KZ: '7',
+  UZ: '998', AZ: '994', GE: '995', AM: '374', IR: '98', IQ: '964',
+  JO: '962', LB: '961', YE: '967', FJ: '679', PG: '675',
+};
+
+const normCountryCode = (code: unknown): string =>
+  typeof code === 'string' ? code.trim().toUpperCase() : '';
+
+/** ISO currency code for a country, or undefined when unmapped. */
+export function currencyCodeForCountry(countryCode: unknown): string | undefined {
+  return COUNTRY_CURRENCY[normCountryCode(countryCode)];
+}
+
+/** E.164 calling code (no '+', matching provider format) or undefined. */
+export function callingCodeForCountry(countryCode: unknown): string | undefined {
+  return COUNTRY_CALLING_CODE[normCountryCode(countryCode)];
+}
+
+/* ---------- ASN / network-type classification ----------
+   Real signals for the security card when no provider gives a
+   proxy/VPN/Tor verdict. Two evidence levels, always labelled:
+   - known-cloud-asn: a small list of well-known cloud/CDN ASNs.
+   - asn-heuristic: keywords in the ASN org / ISP name.
+   This NEVER produces a proxy/VPN/Tor verdict. */
+export type AsnTypeName =
+  | 'hosting' | 'residential' | 'mobile' | 'business'
+  | 'education' | 'government' | 'unknown';
+
+export const KNOWN_CLOUD_ASNS: Record<number, string> = {
+  13335: 'Cloudflare', 15169: 'Google', 396982: 'Google Cloud',
+  16509: 'Amazon AWS', 14618: 'Amazon AWS', 8075: 'Microsoft',
+  8069: 'Microsoft', 32934: 'Meta', 2906: 'Netflix',
+  14061: 'DigitalOcean', 16276: 'OVH', 24940: 'Hetzner',
+  63949: 'Linode (Akamai)', 20940: 'Akamai', 54113: 'Fastly',
+  20473: 'Vultr', 45102: 'Alibaba Cloud', 45090: 'Tencent Cloud',
+  31898: 'Oracle Cloud', 36351: 'IBM Cloud', 60068: 'CDN77',
+  9009: 'M247', 51167: 'Contabo', 197540: 'netcup',
+  12876: 'Scaleway', 14593: 'SpaceX Starlink',
+};
+
+const HOSTING_KEYWORDS =
+  /\b(hosting|datacenter|data\s*center|cloud|colocation|colo|vps|dedicated\s*server|server\s*farm|cdn|digitalocean|linode|vultr|hetzner|ovh|contabo|leaseweb|amazon|aws|azure|google\s*cloud|alibaba\s*cloud|tencent\s*cloud|oracle\s*cloud|cloudflare|fastly|akamai|scaleway|netcup|webhost|hostinger|godaddy|namecheap|bluehost|siteground)\b/i;
+const MOBILE_KEYWORDS =
+  /\b(mobile|cellular|wireless|gsm|lte|5g|4g|grameenphone|banglalink|robi|teletalk|airtel|jio|vodafone|t-mobile|verizon\s*wireless|at&t\s*mobility)\b/i;
+const RESIDENTIAL_KEYWORDS =
+  /\b(broadband|cable|fiber|fibre|ftth|dsl|adsl|residential|home\s*internet|comcast|xfinity|spectrum|charter|cox\s*communications)\b/i;
+const EDUCATION_KEYWORDS =
+  /\b(university|college|school|education|academic|research\s*network|renater|geant|internet2)\b/i;
+const GOVERNMENT_KEYWORDS =
+  /\b(government|ministry|federal|municipal|defense|defence|army|navy|air\s*force)\b/i;
+const BUSINESS_KEYWORDS =
+  /\b(business|enterprise|corporate|bank|insurance|hospital|healthcare)\b/i;
+
+export interface AsnClassification {
+  asnType: AsnTypeName;
+  asnTypeLabel: string;
+  hostingSignal: boolean;
+  hostingSignalSource: 'known-cloud-asn' | 'asn-heuristic' | 'unknown';
+  signals: string[];
+}
+
+const ASN_TYPE_LABELS: Record<AsnTypeName, string> = {
+  hosting: 'Hosting / datacenter network',
+  residential: 'Residential ISP network',
+  mobile: 'Mobile carrier network',
+  business: 'Business network',
+  education: 'Education / research network',
+  government: 'Government network',
+  unknown: 'Network type unknown',
+};
+
+export function parseAsnNumber(asn: unknown): number | null {
+  if (typeof asn === 'number' && Number.isFinite(asn) && asn > 0) return Math.trunc(asn);
+  if (typeof asn === 'string') {
+    const m = asn.trim().match(/^(?:AS)?(\d+)$/i);
+    if (m) return Number(m[1]);
+  }
+  return null;
+}
+
+export function classifyAsnType(input: {
+  asn?: number | string;
+  org?: string;
+  isp?: string;
+  domain?: string;
+  connectionType?: string;
+}): AsnClassification {
+  const signals: string[] = [];
+  const asnNumber = parseAsnNumber(input.asn);
+  const knownCloud = asnNumber !== null ? KNOWN_CLOUD_ASNS[asnNumber] : undefined;
+  if (knownCloud) {
+    signals.push(`ASN AS${asnNumber} is a known cloud/CDN network (${knownCloud}).`);
+    return {
+      asnType: 'hosting', asnTypeLabel: ASN_TYPE_LABELS.hosting,
+      hostingSignal: true, hostingSignalSource: 'known-cloud-asn', signals,
+    };
+  }
+  const haystack = [input.org, input.isp, input.domain, input.connectionType]
+    .filter(Boolean).join(' ');
+  const connectionType = (input.connectionType || '').toLowerCase();
+  const pick = (asnType: AsnTypeName, why: string): AsnClassification => {
+    signals.push(why);
+    return {
+      asnType, asnTypeLabel: ASN_TYPE_LABELS[asnType],
+      hostingSignal: asnType === 'hosting',
+      hostingSignalSource: 'asn-heuristic', signals,
+    };
+  };
+  if (connectionType.includes('hosting') || connectionType.includes('datacenter')) {
+    return pick('hosting', `Provider connection type "${input.connectionType}" indicates hosting (heuristic).`);
+  }
+  if (connectionType.includes('mobile') || connectionType.includes('cellular')) {
+    return pick('mobile', `Provider connection type "${input.connectionType}" indicates a mobile network.`);
+  }
+  if (connectionType.includes('residential') || connectionType.includes('broadband')) {
+    return pick('residential', `Provider connection type "${input.connectionType}" indicates a residential network.`);
+  }
+  if (connectionType.includes('business') || connectionType.includes('corporate')) {
+    return pick('business', `Provider connection type "${input.connectionType}" indicates a business network.`);
+  }
+  if (haystack && HOSTING_KEYWORDS.test(haystack)) {
+    return pick('hosting', 'ASN/org name suggests hosting/datacenter (keyword heuristic, not a proxy/VPN verdict).');
+  }
+  if (haystack && MOBILE_KEYWORDS.test(haystack)) {
+    return pick('mobile', 'ASN/org name suggests a mobile carrier (keyword heuristic).');
+  }
+  if (haystack && RESIDENTIAL_KEYWORDS.test(haystack)) {
+    return pick('residential', 'ASN/org name suggests a residential ISP (keyword heuristic).');
+  }
+  if (haystack && EDUCATION_KEYWORDS.test(haystack)) {
+    return pick('education', 'ASN/org name suggests an education/research network (keyword heuristic).');
+  }
+  if (haystack && GOVERNMENT_KEYWORDS.test(haystack)) {
+    return pick('government', 'ASN/org name suggests a government network (keyword heuristic).');
+  }
+  if (haystack && BUSINESS_KEYWORDS.test(haystack)) {
+    return pick('business', 'ASN/org name suggests a business network (keyword heuristic).');
+  }
+  if (input.org || input.isp) {
+    signals.push(`Network operator: ${input.isp || input.org}.`);
+  }
+  return {
+    asnType: 'unknown', asnTypeLabel: ASN_TYPE_LABELS.unknown,
+    hostingSignal: false, hostingSignalSource: 'unknown', signals,
+  };
+}
+
+/** Merge provider security verdicts with ASN classification. Provider
+ *  fields win; heuristics only fill hosting/asnType, never proxy/VPN/Tor. */
+export function buildSecuritySignals(input: {
+  provider?: { isProxy?: boolean; isVpn?: boolean; isTor?: boolean; isHosting?: boolean };
+  asn?: number | string;
+  org?: string;
+  isp?: string;
+  domain?: string;
+  connectionType?: string;
+}): {
+  isProxy?: boolean; isVpn?: boolean; isTor?: boolean; isHosting?: boolean;
+  asnType: AsnTypeName; asnTypeLabel: string;
+  hostingSignal: boolean;
+  hostingSignalSource: 'provider' | 'known-cloud-asn' | 'asn-heuristic' | 'unknown';
+  connectionType?: string;
+  signals: string[];
+  securityKnown: boolean;
+} {
+  const classified = classifyAsnType(input);
+  const provider = input.provider || {};
+  const signals = [...classified.signals];
+  if (provider.isProxy !== undefined || provider.isVpn !== undefined ||
+      provider.isTor !== undefined || provider.isHosting !== undefined) {
+    signals.push('Proxy/VPN/Tor/hosting flags reported by the geolocation provider.');
+  } else {
+    signals.push('No proxy/VPN/Tor provider signal — those stay unknown, not "clean".');
+  }
+  const isHosting = provider.isHosting !== undefined
+    ? provider.isHosting
+    : classified.hostingSignal ? true : undefined;
+  return {
+    isProxy: provider.isProxy,
+    isVpn: provider.isVpn,
+    isTor: provider.isTor,
+    isHosting,
+    asnType: classified.asnType,
+    asnTypeLabel: classified.asnTypeLabel,
+    hostingSignal: provider.isHosting === true || classified.hostingSignal,
+    hostingSignalSource: provider.isHosting !== undefined
+      ? 'provider' : classified.hostingSignalSource,
+    connectionType: input.connectionType,
+    signals,
+    securityKnown: provider.isProxy !== undefined || provider.isVpn !== undefined ||
+      provider.isTor !== undefined || provider.isHosting !== undefined ||
+      classified.asnType !== 'unknown',
+  };
 }

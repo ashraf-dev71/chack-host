@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
 import { SearchHistoryItem } from '../types';
+import { copyWithToast } from './copyText';
 
 interface SearchHeaderProps {
   onSearch: (query: string) => void;
@@ -14,6 +15,8 @@ interface SearchHeaderProps {
    *  can see and fix what failed (deep-link error state included). */
   failedQuery?: string;
   lang?: Lang;
+  onOpenPalette?: () => void;
+  onDeleteHistoryItem?: (query: string) => void;
 }
 
 const PRESETS = [
@@ -34,6 +37,8 @@ export function SearchHeader({
   currentQuery,
   failedQuery,
   lang = 'en',
+  onOpenPalette,
+  onDeleteHistoryItem,
 }: SearchHeaderProps) {
   const [inputVal, setInputVal] = useState('');
   const [emptyHint, setEmptyHint] = useState(false);
@@ -49,20 +54,6 @@ export function SearchHeader({
     lastSyncedRef.current = sync;
   }, [currentQuery, failedQuery]);
 
-  // Ctrl/Cmd+K focuses the command search from anywhere.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        const input = document.getElementById('ip-search-input');
-        input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        (input as HTMLInputElement | null)?.focus();
-        (input as HTMLInputElement | null)?.select();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   useEffect(() => {
     if (!linkCopied) return;
@@ -79,9 +70,14 @@ export function SearchHeader({
       share.hash = '';
       const q = (currentQuery || inputVal.trim()).slice(0, 253);
       if (q) share.searchParams.set('q', q);
-      await navigator.clipboard.writeText(share.toString());
-      setLinkCopied(true);
-      setLinkCopyFailed(false);
+      const ok = await copyWithToast(
+        share.toString(),
+        pick(lang, 'Share link copied', 'শেয়ার লিংক কপি হয়েছে'),
+        pick(lang, 'Copy failed — browser blocked clipboard access', 'কপি ব্যর্থ — ব্রাউজার ক্লিপবোর্ড অ্যাক্সেস আটকে দিয়েছে'),
+      );
+      setLinkCopied(ok);
+      setLinkCopyFailed(!ok);
+      if (!ok) setTimeout(() => setLinkCopyFailed(false), 2500);
     } catch {
       setLinkCopied(false);
       setLinkCopyFailed(true);
@@ -141,7 +137,15 @@ export function SearchHeader({
           )}
         </div>
 
-        <kbd className="kbd-chip hidden md:inline-flex" aria-hidden="true">Ctrl K</kbd>
+        <button
+          type="button"
+          onClick={onOpenPalette}
+          title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
+          aria-label={`${t(lang, 'commandPalette')} (Ctrl+K)`}
+          className="kbd-chip hidden md:inline-flex min-h-10 items-center cursor-pointer hover:border-violet-400 hover:text-violet-700"
+        >
+          Ctrl K
+        </button>
         <div className="flex items-center gap-2 shrink-0">
           <button
             id="search-submit-btn"
@@ -225,15 +229,32 @@ export function SearchHeader({
             <History className="h-3.5 w-3.5 text-slate-400" />
             <span>{pick(lang, 'Recent:', 'সাম্প্রতিক:')}</span>
           </div>
-          {searchHistory.slice(0, 5).map((item, idx) => (
-            <button
+          {searchHistory.slice(0, 10).map((item, idx) => (
+            <span
               key={`${String(item.query).slice(0, 253)}-${idx}`}
-              onClick={() => handlePreset(String(item.query).slice(0, 253))}
-              className="inline-flex min-h-10 items-center gap-1 px-2.5 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-violet-700 hover:border-violet-300 border border-slate-200/80 shadow-xs cursor-pointer font-mono text-[11px] max-w-full"
+              className="inline-flex min-h-10 items-center gap-0.5 pl-2.5 pr-1 rounded-full bg-white/80 hover:bg-white text-slate-700 border border-slate-200/80 shadow-xs font-mono text-[11px] max-w-full"
             >
-              <span className="truncate">{String(item.query).slice(0, 253)}</span>
-              {item.location && <span className="text-slate-500 text-[10px] truncate">({String(item.location).slice(0, 80)})</span>}
-            </button>
+              <button
+                type="button"
+                onClick={() => handlePreset(String(item.query).slice(0, 253))}
+                className="inline-flex min-h-10 items-center gap-1 cursor-pointer hover:text-violet-700 min-w-0"
+                title={String(item.query).slice(0, 253)}
+              >
+                <span className="truncate">{String(item.query).slice(0, 253)}</span>
+                {item.location && <span className="text-slate-500 text-[10px] truncate">({String(item.location).slice(0, 80)})</span>}
+              </button>
+              {onDeleteHistoryItem && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteHistoryItem(String(item.query))}
+                  aria-label={`${pick(lang, 'Remove from history', 'ইতিহাস থেকে মুছুন')}: ${String(item.query).slice(0, 253)}`}
+                  title={pick(lang, 'Remove from history', 'ইতিহাস থেকে মুছুন')}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </span>
           ))}
           <button
             id="clear-history-btn"

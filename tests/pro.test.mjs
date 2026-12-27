@@ -262,8 +262,9 @@ check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   // 5 top bar spread on desktop
   assert.match(navbar, /hidden lg:flex/);
   assert.match(navbar, /ml-auto/);
-  // 6 version label shown once (navbar), not duplicated in sidebar (v2.4.2 C8)
-  assert.match(navbar, /\{pick\(lang, 'LIVE', 'লাইভ'\)\} · \{APP_VERSION_LABEL\}/);
+  // 6 version label shown in navbar with online/offline state (v2.4.4)
+  assert.match(navbar, /const liveLabel = online \? pick\(lang, 'LIVE', 'লাইভ'\) : pick\(lang, 'OFFLINE', 'অফলাইন'\)/);
+  assert.match(navbar, /\{liveLabel\} · \{APP_VERSION_LABEL\}/);
 });
 
 
@@ -513,23 +514,25 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   assert.match(css, /--card-radius: 18px/);
   // sidebar nav targets all exist as section ids in App/Navbar
   const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
-  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk'])
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'watchlist', 'subnet'])
     assert.ok(app.includes(`id="${id}"`), id);
   assert.ok(navbar.includes('id="settings-bar"'));
-  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'settings-bar'])
+  // v2.4.4: sidebar Settings opens the settings panel, not a scroll target.
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'watchlist', 'subnet', 'settings'])
     assert.ok(sidebar.includes(`'${id}'`), id);
+  assert.match(sidebar, /if \(id === 'settings'\) \{ onOpenSettings\?\.\(\); return; \}/);
   assert.match(sidebar, /IntersectionObserver/);
   assert.match(css, /\.bottom-nav/);
   assert.match(css, /@media print \{[\s\S]*\.sidebar, \.bottom-nav \{ display: none/);
-  // Ctrl/Cmd+K command search
-  assert.match(search, /ctrlKey \|\| e\.metaKey/);
+  // Ctrl/Cmd+K command palette (handler lives in App since v2.4.4)
+  assert.match(app, /\(e\.ctrlKey \|\| e\.metaKey\) && e\.key\.toLowerCase\(\) === 'k'/);
   assert.match(search, /ip-search-input/);
   assert.match(search, /Ctrl K/);
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.4.3');
-  assert.match(sw, /checkhost-v2\.4\.3-shell/);
+  assert.equal(pkg.version, '2.4.4');
+  assert.match(sw, /checkhost-v2\.4\.4-shell/);
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -648,7 +651,7 @@ check('v2.3.4 mobile clipping: layer menu/popup/topbar/bottom-nav fit phone widt
   const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
   const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-  assert.match(map, /absolute right-0 top-\[calc\(100%\+6px\)\]/); // v2.4.2 menu anchored inside viewport
+  assert.match(map, /absolute left-0 sm:left-auto sm:right-0 top-\[calc\(100%\+6px\)\]/); // menu anchored inside viewport (v2.4.4)
   assert.match(map, /w-\[min\(15rem,calc\(100vw-2rem\)\)\]/);
   assert.match(map, /autoPanPadding/);
   assert.match(map, /keepInView: true/);

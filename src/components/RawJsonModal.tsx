@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { pick, type Lang } from '../i18n';
+import { pick, t, type Lang } from '../i18n';
+import { copyText, showToast } from './copyText';
 import { X, Copy, Check, Download, FileJson } from 'lucide-react';
 import { IPDetails, CloudflareTrace } from '../types';
 
@@ -17,6 +18,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
   const [copyFailed, setCopyFailed] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pressTarget = useRef<EventTarget | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -72,16 +74,14 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
   const jsonString = payload ? JSON.stringify(payload, null, 2) : '';
 
   const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(jsonString);
-      setCopied(true);
-      setCopyFailed(false);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-      setCopyFailed(true);
-      setTimeout(() => setCopyFailed(false), 2500);
-    }
+    const ok = await copyText(jsonString);
+    setCopied(ok);
+    setCopyFailed(!ok);
+    showToast(
+      ok ? L('JSON copied to clipboard', 'JSON ক্লিপবোর্ডে কপি হয়েছে') : t(lang, 'copyFailedToast'),
+      { kind: ok ? 'success' : 'error' },
+    );
+    setTimeout(() => { setCopied(false); setCopyFailed(false); }, 2500);
   };
 
   const handleDownload = () => {
@@ -94,12 +94,19 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(L('JSON download started', 'JSON ডাউনলোড শুরু হয়েছে'));
   };
 
   return (
     <div
       className="no-print fixed inset-0 z-50 flex items-center justify-center p-3 box-border bg-slate-900/40 backdrop-blur-xs"
-      onClick={onClose}
+      onPointerDown={(e) => { pressTarget.current = e.target; }}
+      onPointerUp={(e) => {
+        // Dragging a text selection out of the dialog must not close it:
+        // only a press that starts and ends on the backdrop itself closes.
+        if (pressTarget.current === e.currentTarget && e.target === e.currentTarget) onClose();
+        pressTarget.current = null;
+      }}
       role="presentation"
     >
       <div
@@ -108,7 +115,6 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
         role="dialog"
         aria-modal="true"
         aria-label={L('Raw IP and network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}
-        onClick={(e) => e.stopPropagation()}
         className="relative box-border min-w-0 w-full max-w-[min(48rem,calc(100vw-24px))] rounded-xl bg-white border border-slate-200 shadow-2xl flex flex-col max-h-[calc(100dvh-24px)] overflow-hidden"
       >
         {/* Modal Header */}
@@ -119,7 +125,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
             </div>
             <div className="min-w-0">
               <h3 className="text-base font-bold text-slate-800 break-words">{L('Raw IP & Network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}</h3>
-              <p className="text-xs text-slate-500 break-all">{details ? <>{L('Complete API response for', 'সম্পূর্ণ API সাড়া:')} {details.ip}</> : L('No lookup result yet', 'এখনো কোনো খোঁজের ফল নেই')}</p>
+              <p className="text-xs text-slate-500 break-all">{details ? `${L('Complete API response for', 'সম্পূর্ণ API সাড়া:')} ${details.ip}` : L('No lookup result yet', 'এখনো কোনো খোঁজের ফল নেই')}</p>
             </div>
           </div>
 
@@ -169,7 +175,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
 
         {/* Modal Footer */}
         <div className="p-3 bg-white text-right text-xs text-slate-500 break-all min-w-0">
-          {details ? <>{L('Source', 'উৎস')}: {details.source} • {L('Parsed at', 'পার্স করা হয়েছে')} {details.fetchedAt}</> : L('No data', 'ডেটা নেই')}
+          {details ? `${L('Source', 'উৎস')}: ${details.source} • ${L('Parsed at', 'পার্স করা হয়েছে')} ${details.fetchedAt}` : L('No data', 'ডেটা নেই')}
         </div>
       </div>
     </div>

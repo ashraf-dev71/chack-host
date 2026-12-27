@@ -5,8 +5,8 @@
    - Cross-origin / API requests: network only, never cached. */
 // NOTE: this cache name is bumped by hand each release (a service worker
 // cannot import package.json). Keep it in sync with package.json "version"
-// or old caches are never purged. Current: v2.4.3.
-const CACHE = 'checkhost-v2.4.3-shell';
+// or old caches are never purged. Current: v2.4.4.
+const CACHE = 'checkhost-v2.4.4-shell';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

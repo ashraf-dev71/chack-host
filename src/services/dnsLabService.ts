@@ -3,22 +3,19 @@
    fallback on network/HTTP failure. Propagation/speed use the same four
    CORS-verified resolvers as the dashboard: Google, Cloudflare, AliDNS,
    DNS.SB. Quad9 has no browser JSON API and is not claimed. */
-import { fetchWithTimeout, DKIM_SELECTORS } from './proService.ts';
-import { parseDkimRecordInfo, parseDmarc, parseSpf, propagationSummary } from './proLogic.ts';
+import { fetchWithTimeout, DKIM_SELECTORS, DOH_RESOLVERS, dohJsonQuery } from './proService.ts';
+import { parseDkimRecordInfo, parseDmarc, parseSpf, propagationVerdict } from './proLogic.ts';
 import {
   DNS_RECORD_TYPES, parseDohResponse, randomLabel, wildcardVerdictMulti, caaRestrictsIssuance,
   danglingCnameRisk, countSpfLookups, findSpfRecord, findSpfRecords, isLikelySubdomain, parseTagRecord,
-  reverseDnsName, fcrdnsVerdict, median, rankSpeed, dnssecVerdict,
+  reverseDnsName, fcrdnsVerdict, median, rankSpeed, dnssecVerdict, speedEntryNote,
   wwwConsistency, dnsHealthScore, customResolverUrl,
   type DohResult, type SpeedEntry, type CheckStatus, type DanglingRisk,
 } from './dnsLabLogic.ts';
 
-export const LAB_RESOLVERS: { name: string; url: (name: string, type: string) => string }[] = [
-  { name: 'Google', url: (n, t) => `https://dns.google/resolve?name=${encodeURIComponent(n)}&type=${t}&do=true` },
-  { name: 'Cloudflare', url: (n, t) => `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(n)}&type=${t}&do=true` },
-  { name: 'AliDNS', url: (n, t) => `https://dns.alidns.com/resolve?name=${encodeURIComponent(n)}&type=${t}` },
-  { name: 'DNS.SB', url: (n, t) => `https://doh.dns.sb/dns-query?name=${encodeURIComponent(n)}&type=${t}` },
-];
+/** Same array object as the dashboard's DOH_RESOLVERS — one resolver
+ *  set, one verdict logic, no dashboard-vs-Lab contradiction. */
+export const LAB_RESOLVERS = DOH_RESOLVERS;
 
 /* A timeout inside fetchWithTimeout also surfaces as AbortError — that is
    NOT a user cancel and must fall through to the fallback resolver. Only an
@@ -40,38 +37,24 @@ async function dohFrom(
   return parsed;
 }
 
-/** One DoH query: Cloudflare first, Google fallback. Never throws except abort. */
+/** One DoH query: Cloudflare -> Google -> AliDNS fallback (shared
+ *  dohJsonQuery core). Never throws except caller abort. */
 export async function dohQuery(
   name: string, type: string, signal?: AbortSignal,
 ): Promise<DohResult> {
-  const [google, cloudflare] = LAB_RESOLVERS;
-  try {
-    const first = await dohFrom(cloudflare, name, type, signal);
-    // SERVFAIL/REFUSED can be resolver-specific — one Google retry before
-    // reporting an error. NXDOMAIN/NODATA are real answers, never retried.
-    if (first.status === 'error' && (first.rcode === 2 || first.rcode === 5)) {
-      try {
-        const second = await dohFrom(google, name, type, signal);
-        if (second.status !== 'error') return second;
-      } catch (e: any) {
-        if (isAbort(e, signal)) throw e;
-      }
-    }
-    return first;
-  } catch (e: any) {
-    if (isAbort(e, signal)) throw e;
-    try {
-      return await dohFrom(google, name, type, signal);
-    } catch (e2: any) {
-      if (isAbort(e2, signal)) throw e2;
-      return {
-        name, type, status: 'error', rcode: null, ad: false,
-        answers: [], allAnswers: [], rrsigCount: 0, raw: null,
-        fetchedAt: Date.now(), resolver: '',
-        error: 'Both resolvers failed or timed out — status unknown.',
-      };
-    }
+  const result = await dohJsonQuery(name, type, { signal, timeoutMs: 7000 });
+  if (!result.ok || !result.data) {
+    return {
+      name, type, status: 'error', rcode: result.rcode ?? null, ad: false,
+      answers: [], allAnswers: [], rrsigCount: 0, raw: result.data ?? null,
+      fetchedAt: Date.now(), resolver: result.resolver || '',
+      error: result.error || 'All resolvers failed or timed out — status unknown.',
+      ms: result.ms,
+    };
   }
+  const parsed = parseDohResponse(result.data, name, type, result.resolver || '');
+  parsed.ms = result.ms;
+  return parsed;
 }
 
 export interface EmailDeep {
@@ -87,6 +70,8 @@ export interface EmailDeep {
     testingSelectors: string[];
     /** true only when EVERY selector answered — partial failure is unknown. */
     known: boolean;
+    /** 'warn' = missing but softened because SPF + DMARC pass. */
+    status: 'pass' | 'warn' | 'missing' | 'unknown';
   };
   bimi: TagStatusResult;
   mtaSts: TagStatusResult;
@@ -184,6 +169,11 @@ export async function fetchEmailDeep(
   const dmarcParsed = dmarcTxt === null ? null : parseDmarc(dmarcTxt);
   const dmarcRecord = dmarcTxt?.find((t) => /^v=DMARC1(\s|;|$)/i.test(t.trim())) || null;
 
+  const dkimFound = dkimResults.filter((r) => r.info?.record).map((r) => r.selector);
+  const dkimKnownAll = dkimResults.every((r) => r.known);
+  const dmarcStatus: CheckStatus = dmarcParsed === null ? 'unknown'
+    : dmarcParsed.status === 'pass' ? 'pass'
+    : dmarcParsed.status === 'warn' ? 'warn' : 'fail';
   return {
     spf,
     dmarc: {
@@ -195,12 +185,16 @@ export async function fetchEmailDeep(
       tags: dmarcRecord ? parseTagRecord(dmarcRecord) : {},
     },
     dkim: {
-      foundSelectors: dkimResults.filter((r) => r.info?.record).map((r) => r.selector),
+      foundSelectors: dkimFound,
       testedSelectors: DKIM_SELECTORS,
       testingSelectors: dkimResults
         .filter((r) => !r.info?.record && r.info?.testingRecord)
         .map((r) => r.selector),
-      known: dkimResults.every((r) => r.known),
+      known: dkimKnownAll,
+      // Missing DKIM = warning when SPF + DMARC pass, never a hard fail.
+      status: dkimFound.length > 0 ? 'pass'
+        : !dkimKnownAll ? 'unknown'
+        : spf.status === 'pass' && dmarcStatus === 'pass' ? 'warn' : 'missing',
     },
     bimi: tagStatus(bimiTxt, /^v=BIMI1(\s|;|$)/i, {
       tag: 'l', label: 'l= logo URI',
@@ -226,6 +220,9 @@ export async function fetchPropagationDetailed(
 ): Promise<{
   rows: PropagationDetail[]; percent: number; responded: number; tied: boolean;
   largestCount: number; distinctCount: number; hasRecords: boolean; hasMajority: boolean;
+  /** Shared verdict headline — identical wording to the dashboard. */
+  headline: string;
+  summary: ReturnType<typeof propagationVerdict>['summary'];
 }> {
   const results = await Promise.all(LAB_RESOLVERS.map(async (resolver) => {
     try {
@@ -250,12 +247,15 @@ export async function fetchPropagationDetailed(
       };
     }
   }));
-  const summary = propagationSummary(results.map((r) => ({ resolver: r.resolver, answers: r.answers })));
+  const { summary, headline } = propagationVerdict(
+    results.map((r) => ({ resolver: r.resolver, answers: r.answers })),
+  );
   return {
     rows: results.map((r, i) => ({ ...r, match: summary.matches[i] })),
     percent: summary.percent, responded: summary.responded, tied: summary.tied,
     largestCount: summary.largestCount, distinctCount: summary.distinctCount,
     hasRecords: summary.hasRecords, hasMajority: summary.hasMajority,
+    headline, summary,
   };
 }
 
@@ -267,9 +267,14 @@ export async function fetchSpeedRace(
     let errors = 0;
     for (let i = 0; i < samplesPerResolver; i++) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      // Cache-bust: a unique nonce label per sample, so the resolver
+      // cannot answer from cache (the old race showed cached ~3ms).
+      // This measures NXDOMAIN/wildcard resolution for a fresh name —
+      // labelled honestly in the entry note, not sold as A-record time.
+      const nonceName = `${randomLabel()}.${domain}`;
       const started = performance.now();
       try {
-        const r = await dohFrom(resolver, domain, 'A', signal, 6000);
+        const r = await dohFrom(resolver, nonceName, 'A', signal, 6000);
         if (r.status === 'error') errors++;
         else samples.push(Math.round(performance.now() - started));
       } catch (e: any) {
@@ -277,7 +282,12 @@ export async function fetchSpeedRace(
         errors++;
       }
     }
-    return { resolver: resolver.name, samples, errors, medianMs: median(samples) };
+    const medianMs = median(samples);
+    const { note, cachedLikely } = speedEntryNote(medianMs, 'nonce-label');
+    return {
+      resolver: resolver.name, samples, errors, medianMs,
+      note, cachedLikely, queryMode: 'nonce-label' as const,
+    };
   }));
   return rankSpeed(entries);
 }
@@ -390,7 +400,7 @@ export async function fetchDnsLab(
     };
     email.dkim = {
       foundSelectors: [], testedSelectors: DKIM_SELECTORS,
-      testingSelectors: [], known: false,
+      testingSelectors: [], known: false, status: 'unknown',
     };
     const naTag: TagStatusResult = {
       status: 'unknown', record: null, tags: {},

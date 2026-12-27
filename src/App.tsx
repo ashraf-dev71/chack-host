@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar, type ThemeChoice } from './components/Navbar';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SettingsPanel, applyReducedMotion, readSetting, SETTINGS_KEYS } from './components/Sidebar';
+import { copyWithToast, showToast } from './components/copyText';
 import { SearchHeader } from './components/SearchHeader';
 import { MainIPCard } from './components/MainIPCard';
 import { DomainDNSCard } from './components/DomainDNSCard';
@@ -17,6 +18,17 @@ import { ProInsights } from './components/ProInsights';
 import { CompareCard } from './components/CompareCard';
 const DnsLabPage = lazy(() =>
   import('./components/DnsLabPage').then((m) => ({ default: m.DnsLabPage })),
+);
+// Team D integration slots (coordinator merges): lazy so a missing/slow
+// chunk never blocks the dashboard.
+const WatchlistCard = lazy(() =>
+  import('./components/WatchlistCard').then((m) => ({ default: (m as any).WatchlistCard ?? m.default })),
+);
+const SubnetCalculator = lazy(() =>
+  import('./components/SubnetCalculator').then((m) => ({ default: (m as any).SubnetCalculator ?? m.default })),
+);
+const ReportExport = lazy(() =>
+  import('./components/ReportExport').then((m) => ({ default: (m as any).ReportExport ?? m.default })),
 );
 import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -38,15 +50,10 @@ import {
   ClientDeviceInfo, 
   SearchHistoryItem 
 } from './types';
-import { 
-  AlertCircle, 
-  RefreshCw, 
-  ShieldCheck, 
-  Zap, 
-  Check,
-  Info,
-  Printer,
-  FlaskConical
+import {
+  AlertCircle, Info, Printer, FlaskConical, Search, Globe2, Network, ShieldCheck,
+  ArrowLeftRight, ListChecks, Bookmark, Calculator, Languages, SunMoon, Copy,
+  RefreshCw, Settings2, History, LayoutDashboard, X, CornerDownLeft,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'ip_checker_recent_searches_v1';
@@ -85,6 +92,13 @@ export default function App() {
   // lookups that were already running when the user cleared.
   const historyGenRef = useRef(0);
   const [lastFailedQuery, setLastFailedQuery] = useState<string>('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState('');
+  const [paletteIndex, setPaletteIndex] = useState(0);
+  const paletteInputRef = useRef<HTMLInputElement>(null);
+  const paletteListRef = useRef<HTMLDivElement>(null);
+  const dashboardMainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     try {
       const saved = localStorage.getItem('checkhost_theme');
@@ -130,16 +144,25 @@ export default function App() {
       : '#/dns-lab';
   }, [currentDetails, activeQuery]);
   const openSection = useCallback((id: string) => {
-    window.location.hash = '';
-    window.setTimeout(() => {
+    if (window.location.hash) window.location.hash = '';
+    let tries = 0;
+    const attempt = () => {
       const el = document.getElementById(id);
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      else {
-        // Section not rendered yet (e.g. DNS before a domain lookup).
-        document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
+      if (el && el.offsetParent !== null) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
       }
-    }, 80);
+      if (++tries < 12) { window.setTimeout(attempt, 60); return; }
+      // Section not rendered (e.g. DNS before a domain lookup): search box.
+      document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
+    };
+    window.setTimeout(attempt, 60);
+  }, []);
+
+  // Apply persisted reduced-motion choice on first load.
+  useEffect(() => {
+    applyReducedMotion(readSetting(SETTINGS_KEYS.reducedMotion, ['system', 'reduce', 'full'], 'system'));
   }, []);
 
   useEffect(() => {
@@ -189,6 +212,15 @@ export default function App() {
     } catch {
       // ignore
     }
+  };
+
+  const handleDeleteHistoryItem = (query: string) => {
+    setSearchHistory((prev) => {
+      const updated = prev.filter((item) => item.query.toLowerCase() !== query.toLowerCase());
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(updated)); } catch { /* quota */ }
+      return updated;
+    });
+    showToast(pick(lang, 'Removed from history', 'ইতিহাস থেকে মুছে ফেলা হয়েছে'), { kind: 'info' });
   };
 
   const handleClearHistory = () => {
@@ -383,6 +415,25 @@ export default function App() {
 
   const isShowingMyIP = !activeQuery && currentDetails?.ip === myIPDetails?.ip;
 
+  // Refresh must never destroy the current lookup: re-run the active query,
+  // and only reload "my IP" as the main result when that is what is shown.
+  const handleRefresh = useCallback(() => {
+    setPropagationSummary('');
+    if (activeQuery) {
+      void handleSearch(activeQuery, { push: false });
+      void loadInitialData(true); // background: my-IP / trace / latency
+    } else {
+      void loadInitialData();
+    }
+    showToast(pick(lang, 'Refreshing current view…', 'বর্তমান ভিউ রিফ্রেশ হচ্ছে…'), { kind: 'info' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeQuery, loadInitialData, lang]);
+
+  const handlePrint = useCallback(() => {
+    showToast(pick(lang, 'Opening print / PDF dialog…', 'প্রিন্ট / PDF ডায়ালগ খুলছে…'), { kind: 'info' });
+    window.setTimeout(() => window.print(), 60);
+  }, [lang]);
+
   const boundaryResetKey = currentDetails?.queriedDomain || currentDetails?.ip || activeQuery || 'initial';
   const localizeError = (message: string): string => {
     const short = (v: string) => (v.length > 80 ? `${v.slice(0, 77)}…` : v);
@@ -402,13 +453,153 @@ export default function App() {
     return q ? `"${short(q)}" খোঁজা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।` : 'খোঁজা ব্যর্থ হয়েছে। আবার চেষ্টা করুন।';
   };
 
+  /* ---- Command palette (Ctrl+K everywhere, incl. DNS Lab route) ---- */
+  const routeRef = useRef(route.page);
+  routeRef.current = route.page;
+  useEffect(() => {
+    const isTyping = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      return Boolean(el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' || el.isContentEditable));
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+        setPaletteQuery('');
+        setPaletteIndex(0);
+        return;
+      }
+      if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        if (routeRef.current === 'dns-lab') {
+          const labInput = document.querySelector<HTMLInputElement>(
+            '#main-content input[type="text"], #main-content input:not([type])',
+          );
+          if (labInput) { labInput.focus(); labInput.select(); return; }
+        }
+        const input = document.getElementById('ip-search-input') as HTMLInputElement | null;
+        if (input && input.offsetParent !== null) {
+          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          input.focus();
+          input.select();
+        } else {
+          setPaletteOpen(true);
+        }
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setPaletteOpen(true);
+        setPaletteQuery('');
+        setPaletteIndex(0);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Keep-alive dashboard must not be tabbable while DNS Lab is showing.
+  useEffect(() => {
+    const el = dashboardMainRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (el) el.inert = route.page === 'dns-lab';
+  }, [route.page]);
+
+  useEffect(() => {
+    if (paletteOpen) {
+      const id = window.setTimeout(() => paletteInputRef.current?.focus(), 30);
+      return () => window.clearTimeout(id);
+    }
+  }, [paletteOpen]);
+
+  interface PaletteAction {
+    id: string;
+    label: string;
+    hint?: string;
+    keywords: string;
+    Icon: typeof Search;
+    run: () => void;
+  }
+  const goSection = (id: string) => { setPaletteOpen(false); openSection(id); };
+  const paletteActions: PaletteAction[] = [
+    ...[
+      { label: 'Google', query: 'google.com' },
+      { label: 'Cloudflare DNS', query: '1.1.1.1' },
+      { label: 'Google DNS', query: '8.8.8.8' },
+      { label: 'Quad9', query: '9.9.9.9' },
+      { label: 'Cloudflare', query: 'cloudflare.com' },
+    ].map((preset) => ({
+      id: `preset-${preset.query}`,
+      label: `${pick(lang, 'Look up', 'খুঁজুন')} ${preset.label}`,
+      hint: preset.query,
+      keywords: `lookup preset ${preset.label} ${preset.query}`,
+      Icon: Search,
+      run: () => { setPaletteOpen(false); if (route.page === 'dns-lab') openSection('dashboard'); handleSearchAndScroll(preset.query); },
+    })),
+    { id: 'my-ip', label: pick(lang, 'Show my IP', 'আমার IP দেখুন'), keywords: 'my ip reset home', Icon: Globe2,
+      run: () => { setPaletteOpen(false); openSection('dashboard'); handleResetMyIP(); } },
+    { id: 'dns-lab', label: pick(lang, 'Open DNS Lab', 'DNS ল্যাব খুলুন'), keywords: 'dns lab propagation records', Icon: FlaskConical,
+      run: () => { setPaletteOpen(false); openDnsLab(); } },
+    { id: 'dashboard', label: t(lang, 'navDashboard'), keywords: 'dashboard home top', Icon: LayoutDashboard, run: () => goSection('dashboard') },
+    { id: 'dns', label: t(lang, 'navDns'), hint: currentDetails?.dnsData ? undefined : pick(lang, 'needs a domain lookup', 'ডোমেইন খোঁজ লাগবে'), keywords: 'dns records mx txt ns', Icon: Network, run: () => goSection('dns') },
+    { id: 'ssl-whois', label: t(lang, 'navSslWhois'), keywords: 'ssl whois rdap certificate expiry', Icon: ShieldCheck, run: () => goSection('ssl-whois') },
+    { id: 'compare', label: t(lang, 'navCompare'), keywords: 'compare versus second host', Icon: ArrowLeftRight, run: () => goSection('compare') },
+    { id: 'bulk', label: t(lang, 'navBulk'), keywords: 'bulk list many check', Icon: ListChecks, run: () => goSection('bulk') },
+    { id: 'watchlist', label: t(lang, 'navWatchlist'), keywords: 'watchlist saved monitor bookmark', Icon: Bookmark, run: () => goSection('watchlist') },
+    { id: 'subnet', label: t(lang, 'navSubnet'), keywords: 'subnet cidr calculator network range', Icon: Calculator, run: () => goSection('subnet') },
+    { id: 'copy-ip', label: pick(lang, 'Copy current IP', 'বর্তমান IP কপি করুন'), hint: currentDetails?.ip, keywords: 'copy ip clipboard', Icon: Copy,
+      run: () => {
+        setPaletteOpen(false);
+        if (currentDetails?.ip) {
+          void copyWithToast(currentDetails.ip, pick(lang, 'IP address copied', 'IP ঠিকানা কপি হয়েছে'), t(lang, 'copyFailedToast'));
+        } else {
+          showToast(pick(lang, 'No IP result yet to copy', 'কপি করার মতো IP ফল এখনো নেই'), { kind: 'info' });
+        }
+      } },
+    { id: 'refresh', label: pick(lang, 'Refresh current view', 'বর্তমান ভিউ রিফ্রেশ করুন'), keywords: 'refresh reload retest', Icon: RefreshCw,
+      run: () => { setPaletteOpen(false); handleRefresh(); } },
+    { id: 'print', label: t(lang, 'printPdf'), keywords: 'print pdf report export save', Icon: Printer,
+      run: () => { setPaletteOpen(false); handlePrint(); } },
+    { id: 'lang', label: lang === 'en' ? 'ভাষা: বাংলায় বদলান' : 'Language: switch to English', keywords: 'language bangla english bhasha', Icon: Languages,
+      run: () => { setPaletteOpen(false); setLang(lang === 'en' ? 'bn' : 'en'); } },
+    { id: 'theme', label: pick(lang, 'Toggle light / dark theme', 'লাইট / ডার্ক থিম বদলান'), keywords: 'theme dark light mode', Icon: SunMoon,
+      run: () => {
+        setPaletteOpen(false);
+        const darkNow = document.documentElement.classList.contains('dark');
+        setTheme(darkNow ? 'light' : 'dark');
+      } },
+    { id: 'settings', label: t(lang, 'settings'), keywords: 'settings preferences resolver map motion', Icon: Settings2,
+      run: () => { setPaletteOpen(false); setSettingsOpen(true); } },
+    ...searchHistory.slice(0, 10).map((item) => ({
+      id: `history-${item.query}`,
+      label: `${pick(lang, 'History', 'ইতিহাস')}: ${item.query}`,
+      hint: item.ip,
+      keywords: `history recent ${item.query} ${item.ip}`,
+      Icon: History,
+      run: () => { setPaletteOpen(false); if (route.page === 'dns-lab') openSection('dashboard'); handleSearchAndScroll(item.query); },
+    })),
+  ];
+  const paletteFiltered = paletteActions.filter((action) => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return true;
+    return `${action.label} ${action.hint || ''} ${action.keywords}`.toLowerCase().includes(q);
+  });
+  const paletteActive = Math.min(paletteIndex, Math.max(0, paletteFiltered.length - 1));
+
+
   return (
     <div className="app-shell min-h-screen flex text-slate-900 selection:bg-violet-200 selection:text-violet-900">
       <a href="#main-content" className="skip-link">
         {pick(lang, 'Skip to main content', 'মূল বিষয়বস্তুতে যান')}
       </a>
       <ErrorBoundary lang={lang} label="sidebar" resetKeys={[route.page]}>
-        <Sidebar lang={lang} route={route.page} onOpenDnsLab={openDnsLab} onOpenSection={openSection} />
+        <Sidebar
+          lang={lang}
+          route={route.page}
+          hasDns={Boolean(currentDetails?.dnsData)}
+          onOpenDnsLab={openDnsLab}
+          onOpenSection={openSection}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
       </ErrorBoundary>
       <div className="content-column flex-1 min-w-0 flex flex-col">
       {/* Top Sticky Header */}
@@ -416,7 +607,9 @@ export default function App() {
       <Navbar
         currentIP={myIPDetails?.ip}
         isDetecting={isLoading}
-        onRefresh={() => { setPropagationSummary(''); loadInitialData(); }}
+        onRefresh={handleRefresh}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenPalette={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
         latency={latencyResult.cloudflareLatency}
         theme={theme}
         onThemeChange={setTheme}
@@ -427,7 +620,7 @@ export default function App() {
 
       <div id="main-content" tabIndex={-1} className="flex-1 flex flex-col outline-none">
       {/* Main Content Area */}
-      {route.page === 'dns-lab' ? (
+      {route.page === 'dns-lab' && (
         <ErrorBoundary key={`lab-${route.domain || 'dns-lab'}`} lang={lang} label="dns-lab" resetKeys={[route.domain]}>
           <Suspense
             fallback={
@@ -455,8 +648,13 @@ export default function App() {
             />
           </Suspense>
         </ErrorBoundary>
-      ) : (
-      <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 sm:py-8 space-y-5 sm:space-y-6">
+      )}
+      <main
+        ref={dashboardMainRef}
+        hidden={route.page === 'dns-lab'}
+        aria-hidden={route.page === 'dns-lab' || undefined}
+        className="dashboard-main flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-5 sm:space-y-6"
+      >
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
         <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-6 sm:px-8 sm:py-10 shadow-xl shadow-violet-500/5">
           <div aria-hidden="true" className="hero-glow pointer-events-none absolute inset-0" />
@@ -478,6 +676,8 @@ export default function App() {
           currentQuery={activeQuery}
           failedQuery={lastFailedQuery}
           lang={lang}
+          onOpenPalette={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
+          onDeleteHistoryItem={handleDeleteHistoryItem}
         />
             <button
               type="button"
@@ -544,6 +744,22 @@ export default function App() {
 
         {/* IP Details Content */}
         {currentDetails && (
+          <>
+          <div className="no-print flex flex-wrap items-center justify-end gap-2" role="toolbar" aria-label={pick(lang, 'Report actions', 'রিপোর্ট অ্যাকশন')}>
+            <Suspense fallback={null}>
+              <ErrorBoundary lang={lang} label="report-export" resetKeys={[boundaryResetKey]}>
+                <ReportExport details={currentDetails} lang={lang} />
+              </ErrorBoundary>
+            </Suspense>
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="btn-gradient flex min-h-11 items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-violet-500/25 transition-all hover:-translate-y-px cursor-pointer"
+            >
+              <Printer className="h-4 w-4" aria-hidden="true" />
+              {t(lang, 'printPdf')}
+            </button>
+          </div>
           <div className="bento-grid">
             {/* Print-only report header (first in the printed report) */}
             <div className="print-only md:col-span-2 xl:col-span-6">
@@ -561,6 +777,7 @@ export default function App() {
               latencySamples={latencySamples}
               onOpenRawJson={() => setIsRawJsonOpen(true)}
               onRetestLatency={handleRetestLatency}
+              isRetestingLatency={isRetestingLatency}
             />
             </ErrorBoundary></div>
 
@@ -600,16 +817,6 @@ export default function App() {
             </ErrorBoundary>
             </div>
 
-            <div className="no-print bento-item md:col-span-2 xl:col-span-2 flex items-start justify-end">
-              <button
-                onClick={() => window.print()}
-                className="btn-gradient flex min-h-11 items-center gap-1.5 px-4 py-2.5 rounded-[10px] text-white text-sm font-bold shadow-md shadow-violet-500/25 transition-all hover:-translate-y-px cursor-pointer"
-              >
-                <Printer className="h-4 w-4" />
-                {t(lang, 'printPdf')}
-              </button>
-            </div>
-
             {currentDetails.queriedDomain && (
               <>
                 <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score" resetKeys={[boundaryResetKey]}><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary></div>
@@ -637,8 +844,35 @@ export default function App() {
             <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak" resetKeys={[boundaryResetKey]}><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
             <div id="bulk" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk" resetKeys={[boundaryResetKey]}><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
 
+            {/* Team D integration slots */}
+            <div id="watchlist" className="bento-item scroll-mt-24 md:col-span-1 xl:col-span-3">
+              <ErrorBoundary lang={lang} label="watchlist" resetKeys={[boundaryResetKey]}>
+                <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading watchlist', 'ওয়াচলিস্ট লোড হচ্ছে')} />}>
+                  <WatchlistCard lang={lang} onLookup={handleSearchAndScroll} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+            <div id="subnet" className="bento-item scroll-mt-24 md:col-span-1 xl:col-span-3">
+              <ErrorBoundary lang={lang} label="subnet" resetKeys={[boundaryResetKey]}>
+                <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading subnet calculator', 'সাবনেট ক্যালকুলেটর লোড হচ্ছে')} />}>
+                  <SubnetCalculator lang={lang} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+
             {/* Interactive Leaflet Map */}
-            <div className="bento-item md:col-span-2 xl:col-span-4">
+            <div className="print-coords print-only md:col-span-2 xl:col-span-6">
+              <h2>{pick(lang, 'Location', 'অবস্থান')}</h2>
+              <p>
+                {`${currentDetails.city || pick(lang, 'Unknown', 'অজানা')}, ${currentDetails.region || pick(lang, 'Unknown', 'অজানা')}, ${currentDetails.country || pick(lang, 'Unknown', 'অজানা')}`}
+                {' · '}
+                {currentDetails.latitude !== null && currentDetails.longitude !== null &&
+                  !(currentDetails.latitude === 0 && currentDetails.longitude === 0)
+                  ? `${pick(lang, 'Coordinates', 'স্থানাঙ্ক')}: ${currentDetails.latitude}, ${currentDetails.longitude}`
+                  : `${pick(lang, 'Coordinates', 'স্থানাঙ্ক')}: ${pick(lang, 'Unknown', 'অজানা')}`}
+              </p>
+            </div>
+            <div className="bento-item map-bento-item md:col-span-2 xl:col-span-4">
             <ErrorBoundary lang={lang} label="map" resetKeys={[boundaryResetKey]}>
             <Suspense fallback={<div className="h-80 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading map', 'ম্যাপ লোড হচ্ছে')} />}>
             <InteractiveMap
@@ -677,9 +911,9 @@ export default function App() {
             {/* Client Device & Browser Diagnostics */}
             <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device" resetKeys={[boundaryResetKey]}><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
           </div>
+          </>
         )}
       </main>
-      )}
 
       {/* Raw JSON Modal */}
       {currentDetails && (
@@ -714,6 +948,104 @@ export default function App() {
         </div>
       </footer>
       </div>
+      {settingsOpen && (
+        <SettingsPanel
+          lang={lang}
+          theme={theme}
+          onThemeChange={setTheme}
+          onLangChange={setLang}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {paletteOpen && (
+        <div
+          className="palette-backdrop no-print"
+          role="presentation"
+          onPointerDown={(e) => { if (e.target === e.currentTarget) setPaletteOpen(false); }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t(lang, 'commandPalette')}
+            className="palette-panel"
+          >
+            <div className="palette-search-row">
+              <Search className="h-5 w-5 text-violet-600 shrink-0" aria-hidden="true" />
+              <input
+                ref={paletteInputRef}
+                type="text"
+                value={paletteQuery}
+                onChange={(e) => { setPaletteQuery(e.target.value); setPaletteIndex(0); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { e.preventDefault(); setPaletteOpen(false); }
+                  else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => Math.min(i + 1, Math.max(0, paletteFiltered.length - 1)));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    paletteFiltered[paletteActive]?.run();
+                  }
+                }}
+                placeholder={pick(lang, 'Type a command or search…', 'কমান্ড লিখুন বা খুঁজুন…')}
+                aria-label={t(lang, 'commandPalette')}
+                role="combobox"
+                aria-expanded="true"
+                aria-controls="palette-listbox"
+                aria-activedescendant={paletteFiltered[paletteActive] ? `palette-item-${paletteFiltered[paletteActive].id}` : undefined}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="palette-input"
+              />
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(false)}
+                aria-label={pick(lang, 'Close command palette', 'কমান্ড প্যালেট বন্ধ করুন')}
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div ref={paletteListRef} id="palette-listbox" role="listbox" className="palette-list">
+              {paletteFiltered.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-slate-500">
+                  {pick(lang, 'No matching command.', 'মিলে যাওয়া কোনো কমান্ড নেই।')}
+                </p>
+              ) : paletteFiltered.map((action, idx) => (
+                <button
+                  key={action.id}
+                  id={`palette-item-${action.id}`}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === paletteActive}
+                  onMouseEnter={() => setPaletteIndex(idx)}
+                  onClick={action.run}
+                  className={`palette-item ${idx === paletteActive ? 'palette-item-active' : ''}`}
+                >
+                  <span className="palette-item-icon">
+                    <action.Icon className="h-4 w-4" aria-hidden="true" />
+                  </span>
+                  <span className="flex-1 min-w-0 truncate text-left">{action.label}</span>
+                  {action.hint && <span className="palette-item-hint">{action.hint}</span>}
+                  {idx === paletteActive && <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-violet-600" aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+            <div className="palette-footer">
+              <span><kbd className="kbd-chip">↑↓</kbd> {pick(lang, 'navigate', 'নেভিগেট')}</span>
+              <span><kbd className="kbd-chip">Enter</kbd> {pick(lang, 'run', 'চালান')}</span>
+              <span><kbd className="kbd-chip">Esc</kbd> {pick(lang, 'close', 'বন্ধ')}</span>
+              <span><kbd className="kbd-chip">/</kbd> {pick(lang, 'focus search', 'সার্চে ফোকাস')}</span>
+              <span><kbd className="kbd-chip">?</kbd> {pick(lang, 'shortcuts', 'শর্টকাট')}</span>
+              <span><kbd className="kbd-chip">Ctrl K</kbd> {t(lang, 'commandPalette')}</span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

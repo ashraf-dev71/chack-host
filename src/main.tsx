@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
+import { showToast } from './components/copyText.ts';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -12,11 +13,40 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-// PWA: register the service worker in production only.
+// PWA: register the service worker in production only. When a new version
+// is installed and waiting, offer a one-tap reload toast instead of
+// silently serving the old build until every tab closes.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {
-      // Offline support is best-effort; the app works without it.
-    });
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`)
+      .then((registration) => {
+        const offerReload = () => {
+          // Only when an old worker already controls the page is this an
+          // update (first install needs no reload).
+          if (!navigator.serviceWorker.controller) return;
+          const bn = (localStorage.getItem('checkhost_lang') || '') === 'bn';
+          showToast(
+            bn ? 'নতুন সংস্করণ তৈরি — রিলোড করলেই পাবেন' : 'A new version is ready',
+            {
+              kind: 'info',
+              duration: 0,
+              actionLabel: bn ? 'রিলোড' : 'Reload',
+              onAction: () => window.location.reload(),
+            },
+          );
+        };
+        if (registration.waiting) offerReload();
+        registration.addEventListener('updatefound', () => {
+          const worker = registration.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed') offerReload();
+          });
+        });
+      })
+      .catch(() => {
+        // Offline support is best-effort; the app works without it.
+      });
   });
 }

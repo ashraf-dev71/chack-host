@@ -1,7 +1,12 @@
 /* DNS Lab pure logic — no fetching here, everything unit-testable.
    Honesty rules: unknown never counts as pass; a takeover "risk" is never
    a definite verdict; DNSSEC "validated" needs AD flag + DS/DNSKEY. */
-import { isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet, sanitizeInput } from './proLogic.ts';
+import {
+  isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet, normalizeTxtRecord,
+  sanitizeInput,
+} from './proLogic.ts';
+
+export { propagationSummary, propagationHeadline, propagationVerdict } from './proLogic.ts';
 
 export const DNS_RECORD_TYPES = [
   'A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA', 'SRV', 'CAA', 'PTR',
@@ -44,7 +49,9 @@ export function rcodeName(rcode: number | null): string {
 
 function cleanData(type: string, data: string): string {
   const d = String(data || '').trim();
-  if (type === 'TXT') return d.replace(/"\s+"/g, '').replace(/^"|"$/g, '');
+  // Join quoted TXT chunks and drop stray base64 fragments ('Z29vZ2xl');
+  // normalizeTxtRecord returns null for junk, mapped to '' and filtered.
+  if (type === 'TXT') return normalizeTxtRecord(d) || '';
   return d;
 }
 
@@ -74,7 +81,9 @@ export function parseDohResponse(
       // Strip TXT quotes by the ANSWER's own type, so TXT records shown
       // inside other queries are not displayed with literal quotes.
       data: cleanData(a.type === DNS_TYPE_CODES.TXT ? 'TXT' : type, a.data),
-    }));
+    }))
+    // Junk TXT fragments (cleaned to '') never reach the UI or verdicts.
+    .filter((a) => a.data !== '');
   const answers = code ? all.filter((a) => a.type === code) : [];
   const rcode = data.Status;
   let status: DohStatus;
@@ -567,6 +576,31 @@ export function median(values: number[]): number | null {
 
 export interface SpeedEntry {
   resolver: string; samples: number[]; errors: number; medianMs: number | null;
+  /** Honest note: nonce-label timing + cached/implausible flag. UI shows it. */
+  note?: string;
+  /** Median <5ms over the public internet is implausible as a fresh
+   *  lookup — almost certainly a cached answer. Flagged, not hidden. */
+  cachedLikely?: boolean;
+  /** 'nonce-label' = unique random label per sample (cache-bust;
+   *  measures NXDOMAIN/wildcard resolution, labelled as such). */
+  queryMode?: 'nonce-label' | 'cached-name';
+}
+
+/** Pure note builder for a speed-race entry (testable). */
+export function speedEntryNote(
+  medianMs: number | null,
+  queryMode: SpeedEntry['queryMode'] = 'nonce-label',
+): { note: string; cachedLikely: boolean } {
+  const cachedLikely = medianMs !== null && medianMs < 5;
+  const base = queryMode === 'nonce-label'
+    ? 'Unique nonce label per sample (cache-bust; NXDOMAIN/wildcard timing, not a cached A record).'
+    : 'Repeated name — resolver cache may answer.';
+  return {
+    cachedLikely,
+    note: cachedLikely
+      ? `${base} Median under 5ms is implausible for a fresh public lookup — likely cached, treat with caution.`
+      : base,
+  };
 }
 export function rankSpeed(entries: SpeedEntry[]): SpeedEntry[] {
   return [...entries].sort((a, b) => {

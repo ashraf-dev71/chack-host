@@ -260,8 +260,8 @@ check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync',
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const sw = readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.equal(pkg.version, '2.4.3');
-  assert.match(sw, /checkhost-v2\.4\.3-shell/);
+  assert.equal(pkg.version, '2.4.4');
+  assert.match(sw, /checkhost-v2\.4\.4-shell/);
   assert.match(app, /#\/dns-lab/);
   assert.match(app, /<DnsLabPage/);
   assert.match(app, /Open DNS Lab/);
@@ -421,9 +421,9 @@ check('tab pills never shrink/overlap on phone width (v2.4.1 problem 3)', () => 
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   const dnsCard = readFileSync(new URL('../src/components/DomainDNSCard.tsx', import.meta.url), 'utf8');
   // Lab tab buttons: flex-none + shrink-0 + nowrap + >=40px height.
-  assert.match(page, /flex-none shrink-0 min-h-11 px-4 rounded-full text-sm font-bold whitespace-nowrap/);
+  assert.match(page, /lab-tab-btn flex-none shrink-0 snap-start min-h-11 px-4 rounded-full text-sm font-bold whitespace-nowrap/);
   // Strip scrolls horizontally at full width, active pill auto-scrolls in.
-  assert.match(page, /dns-tabs flex gap-1\.5 overflow-x-auto w-full min-w-0 flex-1/);
+  assert.match(page, /dns-tabs flex gap-1\.5 overflow-x-auto lg:flex-wrap lg:overflow-x-visible w-full min-w-0 flex-1/);
   assert.match(page, /tabStripRef/);
   assert.match(page, /strip\.scrollTo/);
   // Record-type filter chips + intro chips get the same protection.

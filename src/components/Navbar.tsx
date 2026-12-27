@@ -1,4 +1,5 @@
-import { RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor, Settings2, Command } from 'lucide-react';
 import { Logo } from './Logo';
 import { pick, t, type Lang } from '../i18n';
 import { APP_VERSION_LABEL } from '../version';
@@ -14,9 +15,27 @@ interface NavbarProps {
   onThemeChange: (theme: ThemeChoice) => void;
   lang: Lang;
   onLangChange: (lang: Lang) => void;
+  onOpenSettings?: () => void;
+  onOpenPalette?: () => void;
 }
 
-export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onThemeChange, lang, onLangChange }: NavbarProps) {
+export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onThemeChange, lang, onLangChange, onOpenSettings, onOpenPalette }: NavbarProps) {
+  const [online, setOnline] = useState<boolean>(() => navigator.onLine !== false);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine !== false);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+  const liveLabel = online ? pick(lang, 'LIVE', 'লাইভ') : pick(lang, 'OFFLINE', 'অফলাইন');
+  const livePill = online
+    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+    : 'bg-rose-50 text-rose-800 border-rose-200';
+  const liveDot = online ? 'bg-emerald-600 animate-pulse' : 'bg-rose-500';
   return (
     <header id="settings-bar" className="no-print sticky top-0 z-40 w-full scroll-mt-24 border-b border-slate-200/60 bg-white/70 backdrop-blur-xl">
       <div className="max-w-[1440px] mx-auto px-2 sm:px-6 lg:px-10 min-h-16 py-2 flex items-center justify-between gap-1.5 sm:gap-4">
@@ -26,9 +45,9 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
           <div>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-host">Host</span></span>
-              <span className="live-version-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-                {pick(lang, 'LIVE', 'লাইভ')} · {APP_VERSION_LABEL}
+              <span className={`live-version-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${livePill}`} role="status">
+                <span className={`h-1.5 w-1.5 rounded-full ${liveDot}`}></span>
+                {liveLabel} · {APP_VERSION_LABEL}
               </span>
             </div>
             <p className="text-xs text-slate-500 hidden sm:block">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</p>
@@ -37,9 +56,9 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
 
         {/* Desktop left status (brand lives in the sidebar on lg+) */}
         <div className="hidden lg:flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse"></span>
-            {pick(lang, 'LIVE', 'লাইভ')} · {APP_VERSION_LABEL}
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border whitespace-nowrap ${livePill}`} role="status">
+            <span className={`h-1.5 w-1.5 rounded-full ${liveDot}`}></span>
+            {liveLabel} · {APP_VERSION_LABEL}
           </span>
           <span className="text-xs text-slate-500 truncate">{pick(lang, 'Geolocation & Network Inspector', 'জিওলোকেশন ও নেটওয়ার্ক ইন্সপেক্টর')}</span>
         </div>
@@ -50,7 +69,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             <div 
               id="header-latency-badge"
               className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono shadow-xs"
-              title={pick(lang, 'Cloudflare Edge latency', 'Cloudflare Edge লেটেন্সি')}
+              title={pick(lang, 'Your connection latency to the Cloudflare edge', 'Cloudflare edge-এ আপনার কানেকশনের লেটেন্সি')}
             >
               <Zap className="h-3.5 w-3.5 text-teal-600" />
               <span>{latency} ms</span>
@@ -93,13 +112,35 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             {lang === 'en' ? 'বাংলা' : 'EN'}
           </button>
 
+          {onOpenPalette && (
+            <button
+              type="button"
+              onClick={onOpenPalette}
+              title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
+              aria-label={`${t(lang, 'commandPalette')} (Ctrl+K)`}
+              className="grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
+            >
+              <Command className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title={t(lang, 'settings')}
+              aria-label={t(lang, 'settings')}
+              className="grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
+            >
+              <Settings2 className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
           <button
             id="nav-refresh-btn"
             onClick={onRefresh}
             disabled={isDetecting}
             className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-10 min-w-10 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
-            title={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
-            aria-label={pick(lang, 'Refresh current IP and network status', 'বর্তমান IP ও নেটওয়ার্ক অবস্থা রিফ্রেশ করুন')}
+            title={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
+            aria-label={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
           >
             <RefreshCw className={`h-4 w-4 text-violet-600 ${isDetecting ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline font-medium">{t(lang, 'refresh')}</span>

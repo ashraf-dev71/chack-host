@@ -66,10 +66,10 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('ISP Provider', 'ISP প্রদানকারী')}</span>
           </div>
           <p className="text-sm font-semibold text-slate-800">
-            {details.connection.isp || L('Standard Internet Service Provider', 'সাধারণ ইন্টারনেট সেবা প্রদানকারী')}
+            {details.connection.isp || L('Unknown — not reported by provider', 'অজানা — প্রদানকারী জানায়নি')}
           </p>
           <p className="text-xs text-slate-500 mt-1">
-            {details.connection.domain ? `${L('Domain', 'ডোমেইন')}: ${details.connection.domain}` : L('Direct consumer or business tier', 'সরাসরি গ্রাহক বা ব্যবসায়িক স্তর')}
+            {details.connection.domain ? `${L('Domain', 'ডোমেইন')}: ${details.connection.domain}` : L('ISP domain not reported', 'ISP ডোমেইন জানানো হয়নি')}
           </p>
         </div>
 
@@ -82,7 +82,7 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('Organization', 'প্রতিষ্ঠান')}</span>
           </div>
           <p className="text-sm font-semibold text-slate-800">
-            {details.connection.org || details.connection.isp || L('Identified Network Owner', 'শনাক্ত নেটওয়ার্ক মালিক')}
+            {details.connection.org || details.connection.isp || L('Unknown — not reported by provider', 'অজানা — প্রদানকারী জানায়নি')}
           </p>
           <p className="text-xs text-slate-500 mt-1">
             {L('Autonomous System entity', 'অটোনোমাস সিস্টেম সত্তা')}
@@ -98,10 +98,10 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400">{L('ASN Routing', 'ASN রাউটিং')}</span>
           </div>
           <p className="text-sm font-bold text-blue-600 font-mono">
-            {details.connection.asn ? `AS${details.connection.asn}` : L('Unallocated / Private ASN', 'অবরাদ্দহীন / প্রাইভেট ASN')}
+            {details.connection.asn ? `AS${details.connection.asn}` : L('ASN unknown', 'ASN অজানা')}
           </p>
           <p className="text-xs text-slate-500 mt-1 truncate">
-            {details.connection.org || L('BGP Anycast Routing', 'BGP Anycast রাউটিং')}
+            {details.connection.org || L('Network owner not reported', 'নেটওয়ার্ক মালিক জানানো হয়নি')}
           </p>
         </div>
       </div>
@@ -126,6 +126,13 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
           </div>
         </div>
 
+        {(security.asnTypeLabel || (security.signals && security.signals.length > 0)) && (
+          <div className="w-full sm:w-auto text-xs text-slate-600 space-y-1">
+            {security.asnTypeLabel && <p><span className="font-bold">{L('Network type', 'নেটওয়ার্ক ধরন')}:</span> {security.asnTypeLabel}{security.hostingSignalSource ? ` (${security.hostingSignalSource})` : ''}</p>}
+            {security.signals?.map((s: string, i: number) => <p key={i}>• {s}</p>)}
+            <p className="text-slate-400">{L('Heuristic signals only — not a VPN/proxy verdict.', 'শুধু হিউরিস্টিক সংকেত — VPN/proxy রায় নয়।')}</p>
+          </div>
+        )}
         {/* Security badges */}
         <div className="flex flex-wrap items-center gap-2">
           {securityBadges.map((badge, idx) => (

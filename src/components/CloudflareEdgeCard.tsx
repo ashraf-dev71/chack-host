@@ -73,6 +73,11 @@ export function CloudflareEdgeCard({
         </button>
       </div>
 
+      <p className="mt-4 flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] font-medium text-sky-900" role="note">
+        <Activity className="h-3.5 w-3.5 mt-0.5 shrink-0 text-sky-700" aria-hidden="true" />
+        {L('This measures your own browser connection to Cloudflare/Google — on a domain page it is not the domain\'s server speed.', 'এটি Cloudflare/Google-এ আপনার নিজের ব্রাউজার কানেকশন মাপে — ডোমেইন পেজে এটি ডোমেইনের সার্ভারের গতি নয়।')}
+      </p>
+
       {/* Latency Gauges Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
         {/* Cloudflare 1.1.1.1 Ping */}
@@ -168,10 +173,10 @@ export function CloudflareEdgeCard({
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Datacenter (Colo)', 'ডেটাসেন্টার (Colo)')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.colo || L('Global', 'গ্লোবাল')}
+                {trace.colo || L('Unknown', 'অজানা')}
               </span>
               <span className="text-[10px] text-slate-500 truncate block mt-0.5" title={trace.coloCity}>
-                {trace.coloCity || L('Anycast Node', 'Anycast নোড')}
+                {trace.coloCity || L('City not reported', 'শহর জানানো হয়নি')}
               </span>
             </div>
 
@@ -182,7 +187,7 @@ export function CloudflareEdgeCard({
                 {trace.http || '—'}
               </span>
               <span className="text-[10px] text-slate-600 block mt-0.5">
-                {L('Scheme', 'স্কিম')}: {trace.visit_scheme?.toUpperCase() || 'HTTPS'}
+                {`${L('Scheme', 'স্কিম')}: ${trace.visit_scheme?.toUpperCase() || L('Unknown', 'অজানা')}`}
               </span>
             </div>
 
@@ -214,7 +219,7 @@ export function CloudflareEdgeCard({
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('WARP Tunnel', 'WARP টানেল')}</span>
               <span className={`text-sm font-bold font-mono block mt-0.5 ${trace.warp === 'on' ? 'text-blue-600' : 'text-slate-500'}`}>
-                {trace.warp === 'on' ? L('Active (ON)', 'সক্রিয় (ON)') : trace.warp ? L('Disabled', 'নিষ্ক্রিয়') : '—'}
+                {trace.warp === 'on' ? L('Active (ON)', 'সক্রিয় (ON)') : trace.warp === 'off' ? L('Disabled (OFF)', 'নিষ্ক্রিয় (OFF)') : trace.warp || L('Unknown', 'অজানা')}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
                 {L('Zero Trust Client', 'জিরো ট্রাস্ট ক্লায়েন্ট')}
@@ -225,7 +230,7 @@ export function CloudflareEdgeCard({
             <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-100">
               <span className="text-[10px] uppercase font-bold text-slate-400 block">{L('Edge Region', 'Edge অঞ্চল')}</span>
               <span className="text-sm font-bold font-mono text-slate-800 block mt-0.5">
-                {trace.loc || L('Global', 'গ্লোবাল')}
+                {trace.loc || L('Unknown', 'অজানা')}
               </span>
               <span className="text-[10px] text-slate-500 block mt-0.5">
                 {L('Country Geo', 'দেশের অবস্থান')}
