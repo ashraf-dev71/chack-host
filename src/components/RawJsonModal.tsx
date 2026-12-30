@@ -124,7 +124,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
               <FileJson className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-bold text-slate-800 break-words">{L('Raw IP & Network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}</h3>
+              <h2 className="text-base font-bold text-slate-800 break-words">{L('Raw IP & Network JSON', 'কাঁচা IP ও নেটওয়ার্ক JSON')}</h2>
               <p className="text-xs text-slate-500 break-all">{details ? `${L('Complete API response for', 'সম্পূর্ণ API সাড়া:')} ${details.ip}` : L('No lookup result yet', 'এখনো কোনো খোঁজের ফল নেই')}</p>
             </div>
           </div>

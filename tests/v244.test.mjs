@@ -2,6 +2,7 @@
 // Same harness pattern as tests/pro.test.mjs: Node >= 22.6 strips types, so
 // the .mjs test imports the .ts sources directly — no build step, no deps.
 import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
 import {
   parseSubnet, ipv4ToBigInt, bigIntToIpv4, ipv6ToBigInt, bigIntToIpv6,
   netmaskToPrefix, formatGroupedCount, powerOfTwoLabel, formatSubnetSummary,
@@ -675,4 +676,6 @@ check('report subject + filename sanitising', () => {
     'checkhost-..-..-etc-passwd.md');
 });
 
-console.log(`\nAll ${pass} v2.4.4 tests passed`);
+// Version derived from package.json so bumps never stale this line.
+const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+console.log(`\nAll ${pass} v244 tests passed (package v${pkgVersion})`);

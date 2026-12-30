@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar, type ThemeChoice } from './components/Navbar';
 import { Sidebar, SettingsPanel, applyReducedMotion, readSetting, SETTINGS_KEYS } from './components/Sidebar';
-import { copyWithToast, showToast } from './components/copyText';
+import { copyWithToast, preferredScrollBehavior, showToast, useDialogA11y } from './components/copyText';
 import { SearchHeader } from './components/SearchHeader';
 import { MainIPCard } from './components/MainIPCard';
 import { DomainDNSCard } from './components/DomainDNSCard';
@@ -53,7 +53,7 @@ import {
 import {
   AlertCircle, Info, Printer, FlaskConical, Search, Globe2, Network, ShieldCheck,
   ArrowLeftRight, ListChecks, Bookmark, Calculator, Languages, SunMoon, Copy,
-  RefreshCw, Settings2, History, LayoutDashboard, X, CornerDownLeft,
+  RefreshCw, Settings2, History, LayoutDashboard, X, CornerDownLeft, ArrowRight,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'ip_checker_recent_searches_v1';
@@ -98,6 +98,26 @@ export default function App() {
   const [paletteIndex, setPaletteIndex] = useState(0);
   const paletteInputRef = useRef<HTMLInputElement>(null);
   const paletteListRef = useRef<HTMLDivElement>(null);
+  const palettePanelRef = useRef<HTMLDivElement>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const initialAbortRef = useRef<AbortController | null>(null);
+  const paletteOpenRef = useRef(false);
+  paletteOpenRef.current = paletteOpen;
+  // Palette and Settings never stack: opening one closes the other.
+  const openPalette = () => {
+    setSettingsOpen(false);
+    setPaletteOpen(true);
+    setPaletteQuery('');
+    setPaletteIndex(0);
+  };
+  const openSettings = () => {
+    setPaletteOpen(false);
+    setSettingsOpen(true);
+  };
+  useEffect(() => () => {
+    searchAbortRef.current?.abort();
+    initialAbortRef.current?.abort();
+  }, []);
   const dashboardMainRef = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<ThemeChoice>(() => {
     try {
@@ -149,12 +169,12 @@ export default function App() {
     const attempt = () => {
       const el = document.getElementById(id);
       if (el && el.offsetParent !== null) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
         return;
       }
       if (++tries < 12) { window.setTimeout(attempt, 60); return; }
       // Section not rendered (e.g. DNS before a domain lookup): search box.
-      document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById('dashboard')?.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
       window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
     };
     window.setTimeout(attempt, 60);
@@ -236,13 +256,19 @@ export default function App() {
   // Initial load: Fetch current client IP, Cloudflare trace, and Latency
   const loadInitialData = useCallback(async (preserveCurrent = false) => {
     const seq = preserveCurrent ? requestSeq.current : ++requestSeq.current;
-    if (!preserveCurrent) setIsLoading(true);
+    if (!preserveCurrent) {
+      setIsLoading(true);
+      searchAbortRef.current?.abort();
+    }
+    initialAbortRef.current?.abort();
+    const controller = new AbortController();
+    initialAbortRef.current = controller;
     setError(null);
 
     try {
       // Fetch in parallel for maximum speed
       const [ipData, traceData, latencyData] = await Promise.allSettled([
-        fetchIPDetails(),
+        fetchIPDetails(undefined, { signal: controller.signal }),
         fetchCloudflareTrace(),
         measureLatencies(),
       ]);
@@ -302,6 +328,9 @@ export default function App() {
   const handleSearch = async (query: string, opts?: { push?: boolean }): Promise<boolean> => {
     if (!query.trim()) return false;
     const seq = ++requestSeq.current;
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     const historyGen = historyGenRef.current;
     lastAttemptedQueryRef.current = query.trim();
     setIsLoading(true);
@@ -309,7 +338,7 @@ export default function App() {
     setPropagationSummary('');
 
     try {
-      const details = await fetchIPDetails(query.trim());
+      const details = await fetchIPDetails(query.trim(), { signal: controller.signal });
       if (seq !== requestSeq.current) return false; // a newer search/reset won
       // Store only the canonical host/IP — never a pasted URL path, query
       // string or credentials — in history and the shareable ?q= link.
@@ -335,6 +364,7 @@ export default function App() {
       );
       return true;
     } catch (err: any) {
+      if (err?.name === 'AbortError' || seq !== requestSeq.current) return false;
       if (seq === requestSeq.current) {
         const attempted = sanitizeInput(query).clean || query.trim().slice(0, 253);
         setLastFailedQuery(attempted);
@@ -357,12 +387,13 @@ export default function App() {
 
   const handleSearchAndScroll = (query: string) => {
     void handleSearch(query);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
   };
 
   // Reset back to user's detected IP
   const handleResetMyIP = (opts?: { push?: boolean }) => {
     requestSeq.current++;
+    searchAbortRef.current?.abort();
     lastAttemptedQueryRef.current = '';
     setLastFailedQuery('');
     setIsLoading(false);
@@ -465,9 +496,8 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setPaletteOpen((open) => !open);
-        setPaletteQuery('');
-        setPaletteIndex(0);
+        if (paletteOpenRef.current) setPaletteOpen(false);
+        else openPalette();
         return;
       }
       if (isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -481,17 +511,15 @@ export default function App() {
         }
         const input = document.getElementById('ip-search-input') as HTMLInputElement | null;
         if (input && input.offsetParent !== null) {
-          input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'center' });
           input.focus();
           input.select();
         } else {
-          setPaletteOpen(true);
+          openPalette();
         }
       } else if (e.key === '?') {
         e.preventDefault();
-        setPaletteOpen(true);
-        setPaletteQuery('');
-        setPaletteIndex(0);
+        openPalette();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -503,13 +531,6 @@ export default function App() {
     const el = dashboardMainRef.current as (HTMLElement & { inert?: boolean }) | null;
     if (el) el.inert = route.page === 'dns-lab';
   }, [route.page]);
-
-  useEffect(() => {
-    if (paletteOpen) {
-      const id = window.setTimeout(() => paletteInputRef.current?.focus(), 30);
-      return () => window.clearTimeout(id);
-    }
-  }, [paletteOpen]);
 
   interface PaletteAction {
     id: string;
@@ -584,6 +605,13 @@ export default function App() {
     return `${action.label} ${action.hint || ''} ${action.keywords}`.toLowerCase().includes(q);
   });
   const paletteActive = Math.min(paletteIndex, Math.max(0, paletteFiltered.length - 1));
+  useDialogA11y(paletteOpen, palettePanelRef, paletteInputRef, () => setPaletteOpen(false));
+  useEffect(() => {
+    if (!paletteOpen) return;
+    paletteListRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [paletteOpen, paletteActive, paletteQuery]);
 
 
   return (
@@ -598,7 +626,7 @@ export default function App() {
           hasDns={Boolean(currentDetails?.dnsData)}
           onOpenDnsLab={openDnsLab}
           onOpenSection={openSection}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={openSettings}
         />
       </ErrorBoundary>
       <div className="content-column flex-1 min-w-0 flex flex-col">
@@ -608,8 +636,8 @@ export default function App() {
         currentIP={myIPDetails?.ip}
         isDetecting={isLoading}
         onRefresh={handleRefresh}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onOpenPalette={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
+        onOpenSettings={openSettings}
+        onOpenPalette={openPalette}
         latency={latencyResult.cloudflareLatency}
         theme={theme}
         onThemeChange={setTheme}
@@ -624,7 +652,7 @@ export default function App() {
         <ErrorBoundary key={`lab-${route.domain || 'dns-lab'}`} lang={lang} label="dns-lab" resetKeys={[route.domain]}>
           <Suspense
             fallback={
-              <div role="status" className="flex-1 w-full max-w-[1440px] min-h-[100dvh] mx-auto px-3 sm:px-6 lg:px-10 py-10">
+              <div role="status" className="flex-1 w-full max-w-[1440px] 2xl:max-w-[1680px] min-h-[100dvh] mx-auto px-3 sm:px-6 lg:px-10 py-10">
                 <p className="text-sm font-semibold text-slate-600">
                   {pick(lang, 'Loading DNS Lab…', 'DNS ল্যাব লোড হচ্ছে…')}
                 </p>
@@ -653,7 +681,7 @@ export default function App() {
         ref={dashboardMainRef}
         hidden={route.page === 'dns-lab'}
         aria-hidden={route.page === 'dns-lab' || undefined}
-        className="dashboard-main flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-5 sm:space-y-6"
+        className="dashboard-main flex-1 w-full max-w-[1440px] 2xl:max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-5 sm:space-y-6"
       >
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
         <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-6 sm:px-8 sm:py-10 shadow-xl shadow-violet-500/5">
@@ -676,7 +704,7 @@ export default function App() {
           currentQuery={activeQuery}
           failedQuery={lastFailedQuery}
           lang={lang}
-          onOpenPalette={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteIndex(0); }}
+          onOpenPalette={openPalette}
           onDeleteHistoryItem={handleDeleteHistoryItem}
         />
             <button
@@ -686,7 +714,7 @@ export default function App() {
             >
               <FlaskConical className="h-4 w-4" />
               {pick(lang, 'Open DNS Lab — full DNS testing', 'DNS ল্যাব খুলুন — সম্পূর্ণ DNS পরীক্ষা')}
-              <span aria-hidden="true">→</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </section>
@@ -746,11 +774,6 @@ export default function App() {
         {currentDetails && (
           <>
           <div className="no-print flex flex-wrap items-center justify-end gap-2" role="toolbar" aria-label={pick(lang, 'Report actions', 'রিপোর্ট অ্যাকশন')}>
-            <Suspense fallback={null}>
-              <ErrorBoundary lang={lang} label="report-export" resetKeys={[boundaryResetKey]}>
-                <ReportExport details={currentDetails} lang={lang} />
-              </ErrorBoundary>
-            </Suspense>
             <button
               type="button"
               onClick={handlePrint}
@@ -763,7 +786,7 @@ export default function App() {
           <div className="bento-grid">
             {/* Print-only report header (first in the printed report) */}
             <div className="print-only md:col-span-2 xl:col-span-6">
-              <h1 className="flex items-center gap-2"><Logo className="h-7 w-7" />Check<span className="brand-host">Host</span> {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h1>
+              <h2 className="flex items-center gap-2 text-xl font-extrabold"><Logo className="h-7 w-7" />Check<span className="brand-host">Host</span> {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h2>
               <p>{pick(lang, 'Generated', 'তৈরি')}: {new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : undefined)}</p>
               {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
@@ -910,6 +933,15 @@ export default function App() {
 
             {/* Client Device & Browser Diagnostics */}
             <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device" resetKeys={[boundaryResetKey]}><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
+
+            {/* Report export: compact bento card, not a toolbar block */}
+            <div className="bento-item md:col-span-2 xl:col-span-6">
+              <ErrorBoundary lang={lang} label="report-export" resetKeys={[boundaryResetKey]}>
+                <Suspense fallback={<div className="h-32 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading report export', 'রিপোর্ট এক্সপোর্ট লোড হচ্ছে')} />}>
+                  <ReportExport details={currentDetails} lang={lang} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
           </div>
           </>
         )}
@@ -930,7 +962,7 @@ export default function App() {
 
       {/* Footer */}
       <footer className="no-print w-full border-t border-slate-200/70 bg-white/70 backdrop-blur-md mt-12 py-8">
-        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600">
+        <div className="max-w-[1440px] 2xl:max-w-[1680px] mx-auto px-4 sm:px-6 lg:px-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600">
           <div className="flex items-center gap-2">
             <Logo className="h-5 w-5" />
             <span className="font-semibold text-slate-800">Check<span className="brand-host">Host</span> — {pick(lang, 'IP Checker & Geolocation Engine', 'IP চেকার ও জিওলোকেশন ইঞ্জিন')}</span>
@@ -965,6 +997,7 @@ export default function App() {
           onPointerDown={(e) => { if (e.target === e.currentTarget) setPaletteOpen(false); }}
         >
           <div
+            ref={palettePanelRef}
             role="dialog"
             aria-modal="true"
             aria-label={t(lang, 'commandPalette')}
@@ -999,6 +1032,7 @@ export default function App() {
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
+                enterKeyHint="go"
                 className="palette-input"
               />
               <button
@@ -1021,6 +1055,7 @@ export default function App() {
                   id={`palette-item-${action.id}`}
                   type="button"
                   role="option"
+                  tabIndex={-1}
                   aria-selected={idx === paletteActive}
                   onMouseEnter={() => setPaletteIndex(idx)}
                   onClick={action.run}

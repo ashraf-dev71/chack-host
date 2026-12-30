@@ -113,7 +113,7 @@ export function NetworkDetails({ details, lang = 'en' }: NetworkDetailsProps) {
             {isSuspicious ? <ShieldAlert className="h-5 w-5" /> : <ShieldCheck className="h-5 w-5" />}
           </div>
           <div>
-            <h4 className="text-sm font-bold text-slate-800">{L('Security & Privacy Classification', 'নিরাপত্তা ও গোপনীয়তা শ্রেণিবিন্যাস')}</h4>
+            <h3 className="text-sm font-bold text-slate-800">{L('Security & Privacy Classification', 'নিরাপত্তা ও গোপনীয়তা শ্রেণিবিন্যাস')}</h3>
             <p className="text-xs text-slate-500">
               {security.isProxy || security.isVpn || security.isTor
                 ? L('Traffic shows signs of proxy, VPN, or Tor privacy tunnel.', 'ট্র্যাফিকে proxy, VPN বা Tor গোপনীয়তা টানেলের লক্ষণ আছে।')

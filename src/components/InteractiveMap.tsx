@@ -13,10 +13,12 @@ import {
   Minimize2,
   Map as MapIcon,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  MousePointerClick,
+  Hand
 } from 'lucide-react';
 import { pick, type Lang } from '../i18n';
-import { copyText } from './copyText';
+import { copyText, showToast } from './copyText';
 
 const MAP_LAYER_KEY = 'checkhost_map_layer_v1';
 
@@ -34,40 +36,40 @@ interface InteractiveMapProps {
 type MapProviderMode = 'leaflet' | 'google';
 type TileSource = 'osm' | 'osm_hot' | 'opentopo' | 'esri_street' | 'satellite';
 
-const TILE_LAYERS: Record<TileSource, { name: string; tag: string; url: string; attribution: string; maxZoom: number; subdomains?: string }> = {
+const TILE_LAYERS: Record<TileSource, { name: string; nameBn: string; tag: string; tagBn: string; url: string; attribution: string; maxZoom: number; subdomains?: string }> = {
   osm: {
-    name: 'OpenStreetMap',
-    tag: 'Classic',
+    name: 'OpenStreetMap', nameBn: 'OpenStreetMap',
+    tag: 'Classic', tagBn: 'ক্লাসিক',
     url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
     maxZoom: 19,
   },
   osm_hot: {
-    name: 'Humanitarian OSM',
-    tag: 'Vibrant Colors',
+    name: 'Humanitarian OSM', nameBn: 'মানবিক OSM',
+    tag: 'Vibrant Colors', tagBn: 'উজ্জ্বল রঙ',
     url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, Tiles by <a href="https://www.hotosm.org/" target="_blank" rel="noopener">HOT</a>',
     maxZoom: 19,
     subdomains: 'abc',
   },
   opentopo: {
-    name: 'OpenTopoMap',
-    tag: 'Topographic & Relief',
+    name: 'OpenTopoMap', nameBn: 'OpenTopoMap',
+    tag: 'Topographic & Relief', tagBn: 'ভূপ্রকৃতি ও উচ্চতা',
     url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
     attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, SRTM | Map style &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a>',
     maxZoom: 17,
     subdomains: 'abc',
   },
   esri_street: {
-    name: 'World Street Map',
-    tag: 'Detailed Urban',
+    name: 'World Street Map', nameBn: 'বিশ্ব সড়ক ম্যাপ',
+    tag: 'Detailed Urban', tagBn: 'বিস্তারিত শহুরে',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, DeLorme, NAVTEQ',
     maxZoom: 19,
   },
   satellite: {
-    name: 'Satellite Imagery',
-    tag: 'Aerial Photography',
+    name: 'Satellite Imagery', nameBn: 'স্যাটেলাইট ছবি',
+    tag: 'Aerial Photography', tagBn: 'আকাশ থেকে তোলা ছবি',
     url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
     attribution: '&copy; Esri, Maxar, Earthstar Geographics',
     maxZoom: 18,
@@ -113,9 +115,8 @@ export function InteractiveMap({
   const [tileWarning, setTileWarning] = useState(false);
   const [tileRetry, setTileRetry] = useState(0);
   const [googleLoaded, setGoogleLoaded] = useState(false);
+  const [googleInteractive, setGoogleInteractive] = useState(false);
   const [googleTimedOut, setGoogleTimedOut] = useState(false);
-  const [toast, setToast] = useState('');
-  const toastTimerRef = useRef<number | undefined>(undefined);
   const tileStatsRef = useRef({ loaded: 0, errors: 0 });
   const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
   const [copiedCoords, setCopiedCoords] = useState(false);
@@ -125,11 +126,13 @@ export function InteractiveMap({
   useEffect(() => {
     try { localStorage.setItem(MAP_LAYER_KEY, activeTile); localStorage.setItem('checkhost_map_style', activeTile); } catch { /* ignore */ }
   }, [activeTile]);
-  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 2600);
+  useEffect(() => {
+    const onStyle = (e: Event) => {
+      const v = (e as CustomEvent).detail;
+      if (typeof v === 'string' && v in TILE_LAYERS) setActiveTile(v as TileSource);
+    };
+    window.addEventListener('checkhost:map-style', onStyle);
+    return () => window.removeEventListener('checkhost:map-style', onStyle);
   }, []);
 
   const lat = latitude === null || latitude === undefined ? NaN : Number(latitude);
@@ -166,7 +169,7 @@ export function InteractiveMap({
         <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 4px;"><span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #2563eb;"></span><strong style="color: #2563eb; font-size: 14px; font-weight: 700;">${targetTitle}</strong></div>
         <div style="opacity: .75; font-weight: 500; font-size: 12px; margin-bottom: 6px;">${safeCity ? `${safeCity}, ` : ''}${safeCountry}</div>
         <div style="background: rgba(100,116,139,.12); border: 1px solid rgba(100,116,139,.35); border-radius: 8px; padding: 6px 8px; font-family: monospace; font-size: 11px; color: #475569; display: flex; flex-direction: column; gap: 3px;"><div><span style="opacity:.7">IP:</span> <b>${safeIp}</b></div><div><span style="opacity:.7">${lang === 'bn' ? 'স্থানাঙ্ক' : 'Coords'}:</span> ${lat.toFixed(5)}, ${lng.toFixed(5)}</div></div>
-        <div style="margin-top: 8px; text-align: right;"><a href="${gmapsLink}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: none; font-size: 11px; font-weight: 600;">${lang === 'bn' ? 'Google Maps-এ খুলুন' : 'Open in Google Maps'} &rarr;</a></div>
+        <div style="margin-top: 8px; text-align: right;"><a href="${gmapsLink}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: none; font-size: 11px; font-weight: 600;">${lang === 'bn' ? 'Google Maps-এ খুলুন' : 'Open in Google Maps'}</a></div>
       </div>
     `;
   }, [lat, lng, city, country, ip, domain, lang]);
@@ -210,11 +213,14 @@ export function InteractiveMap({
 
     if (!mapInstanceRef.current) {
       // Create new Leaflet instance
+      const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches;
       const map = L.map(mapContainerRef.current, {
         center: [lat, lng],
         zoom: 12,
         zoomControl: false, // custom or default placed neatly
         scrollWheelZoom: false, // enabled on click/focus or Ctrl+wheel (page scroll must not be trapped)
+        dragging: !coarsePointer, // cooperative touch: one finger scrolls the page, two fingers move/zoom
+        touchZoom: true,
       });
 
       // Add tile layer (with one-shot fallback if the tile host fails)
@@ -343,9 +349,16 @@ export function InteractiveMap({
     return () => el.removeEventListener('wheel', onWheel);
   }, [mapMode]);
 
+  useEffect(() => {
+    const disarm = () => setScrollZoomOn(false);
+    window.addEventListener('blur', disarm);
+    return () => window.removeEventListener('blur', disarm);
+  }, []);
+
   // Google embed blank timeout: if the iframe never signals load, say so.
   useEffect(() => {
     if (mapMode !== 'google' || !hasValidCoords) return;
+    setGoogleInteractive(false);
     setGoogleLoaded(false);
     setGoogleTimedOut(false);
     const timer = window.setTimeout(() => setGoogleTimedOut(true), 9000);
@@ -369,7 +382,8 @@ export function InteractiveMap({
     setCopyFailed(!ok);
     showToast(ok
       ? Tx('Coordinates copied', 'স্থানাঙ্ক কপি হয়েছে')
-      : Tx('Copy failed — browser blocked clipboard access', 'কপি ব্যর্থ — ব্রাউজার ক্লিপবোর্ড আটকে দিয়েছে'));
+      : Tx('Copy failed — browser blocked clipboard access', 'কপি ব্যর্থ — ব্রাউজার ক্লিপবোর্ড আটকে দিয়েছে'),
+      { kind: ok ? 'success' : 'error' });
     setTimeout(() => { setCopiedCoords(false); setCopyFailed(false); }, 2200);
   };
 
@@ -387,9 +401,17 @@ export function InteractiveMap({
     if (!mapWrapperRef.current) return;
     try {
       if (document.fullscreenElement === mapWrapperRef.current) await document.exitFullscreen();
-      else await mapWrapperRef.current.requestFullscreen();
+      else if (typeof mapWrapperRef.current.requestFullscreen === 'function') {
+        await mapWrapperRef.current.requestFullscreen();
+      } else {
+        throw new Error('fullscreen-unsupported');
+      }
     } catch {
-      return;
+      showToast(
+        Tx('Fullscreen is not available in this browser — the map stays inline.',
+           'এই ব্রাউজারে ফুলস্ক্রিন পাওয়া যাচ্ছে না — ম্যাপটি পেজেই থাকবে।'),
+        { kind: 'error' },
+      );
     }
   };
 
@@ -409,7 +431,13 @@ export function InteractiveMap({
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsFullscreen(document.fullscreenElement === mapWrapperRef.current);
+      const fs = document.fullscreenElement === mapWrapperRef.current;
+      setIsFullscreen(fs);
+      const map = mapInstanceRef.current;
+      if (map) {
+        if (fs || !window.matchMedia?.('(pointer: coarse)').matches) map.dragging.enable();
+        else map.dragging.disable();
+      }
       setTimeout(() => mapInstanceRef.current?.invalidateSize(), 100);
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
@@ -433,12 +461,12 @@ export function InteractiveMap({
             <MapPin className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-800 flex flex-wrap items-center gap-2 min-w-0">
+            <h2 className="text-sm sm:text-base font-bold text-slate-800 flex flex-wrap items-center gap-2 min-w-0">
               <span>{Tx('Geolocation & IP Map', 'জিওলোকেশন ও IP ম্যাপ')}</span>
               <span className="text-xs font-normal text-slate-600 px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 max-w-full break-words">
                 {locationLabel}
               </span>
-            </h3>
+            </h2>
             <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 min-w-0">
               <span>{hasValidCoords ? Tx('Pinpointed coordinates via OpenStreetMap & Google Maps', 'OpenStreetMap ও Google Maps দিয়ে নির্দিষ্ট স্থানাঙ্ক') : Tx('Coordinates not reported — map unavailable for this result', 'স্থানাঙ্ক জানানো হয়নি — এই ফলের জন্য ম্যাপ পাওয়া যাচ্ছে না')}</span>
               {domain && (
@@ -469,7 +497,7 @@ export function InteractiveMap({
               title={Tx('Change map style', 'ম্যাপের ধরন বদলান')} aria-haspopup="menu" aria-expanded={isLayerMenuOpen}
             >
               <Layers className="h-3.5 w-3.5 text-blue-600" />
-              <span className="hidden sm:inline">{TILE_LAYERS[activeTile].name}</span>
+              <span className="hidden sm:inline">{lang === 'bn' ? TILE_LAYERS[activeTile].nameBn : TILE_LAYERS[activeTile].name}</span>
             </button>
 
             {isLayerMenuOpen && (
@@ -486,7 +514,7 @@ export function InteractiveMap({
                       activeTile === key ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex flex-col min-w-0 flex-1"><span className="font-medium text-slate-900 break-words">{TILE_LAYERS[key].name}</span><span className="text-[10px] text-slate-500 break-words">{TILE_LAYERS[key].tag}</span></div>
+                    <div className="flex flex-col min-w-0 flex-1"><span className="font-medium text-slate-900 break-words">{lang === 'bn' ? TILE_LAYERS[key].nameBn : TILE_LAYERS[key].name}</span><span className="text-[10px] text-slate-500 break-words">{lang === 'bn' ? TILE_LAYERS[key].tagBn : TILE_LAYERS[key].tag}</span></div>
                     {activeTile === key && <Check className="h-4 w-4 text-blue-600 shrink-0" />}
                   </button>
                 ))}
@@ -560,9 +588,10 @@ export function InteractiveMap({
       )}
       {/* Map viewport (live map never prints — coords/link above do) */}
       <div
-        className={`relative w-full print:hidden ${isFullscreen ? 'flex-1 h-full' : 'h-80 sm:h-96 min-h-[340px]'} bg-slate-100`}
+        className={`map-viewport relative w-full print:hidden ${isFullscreen ? 'flex-1 h-full' : 'h-80 sm:h-96 min-h-[340px]'} bg-slate-100`}
         onClick={() => { if (mapMode === 'leaflet') setScrollZoomOn(true); }}
         onFocus={() => { if (mapMode === 'leaflet') setScrollZoomOn(true); }}
+        onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setScrollZoomOn(false); }}
         onMouseLeave={() => setScrollZoomOn(false)}
       >
         {hasValidCoords ? (
@@ -571,10 +600,28 @@ export function InteractiveMap({
               ? <div ref={mapContainerRef} tabIndex={0} role="application"
                   aria-label={Tx('Interactive map. Click or focus to enable scroll zoom.', 'ইন্টারঅ্যাক্টিভ ম্যাপ। স্ক্রল জুম চালু করতে ক্লিক বা ফোকাস করুন।')}
                   className="absolute inset-0 z-0 h-full w-full outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500" />
-              : <iframe title={Tx('Google Maps Location View', 'Google Maps অবস্থান ভিউ')} src={googleEmbedUrl}
-                  onLoad={() => setGoogleLoaded(true)}
-                  className="absolute inset-0 z-0 h-full w-full border-0" loading="lazy" allowFullScreen />}
+              : <>
+                  <iframe title={Tx('Google Maps Location View', 'Google Maps অবস্থান ভিউ')} src={googleEmbedUrl}
+                    onLoad={() => setGoogleLoaded(true)}
+                    className={`absolute inset-0 z-0 h-full w-full border-0 ${googleInteractive ? '' : 'pointer-events-none'}`} loading="lazy" allowFullScreen />
+                  {!googleInteractive && (
+                    <button type="button" onClick={() => setGoogleInteractive(true)}
+                      aria-label={Tx('Tap to interact with Google Maps', 'Google Maps ব্যবহার করতে ট্যাপ করুন')}
+                      className="google-map-guard absolute inset-0 z-10 grid place-items-center bg-transparent cursor-pointer">
+                      <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
+                        <MousePointerClick className="h-3.5 w-3.5" aria-hidden="true" />
+                        {Tx('Tap to interact with the map', 'ম্যাপ ব্যবহার করতে ট্যাপ করুন')}
+                      </span>
+                    </button>
+                  )}
+                </>}
 
+            {mapMode === 'leaflet' && !isFullscreen && (
+              <div className="map-touch-hint hidden [@media(pointer:coarse)]:flex items-center gap-1.5 absolute bottom-3 right-3 z-10 max-w-[calc(100%-7rem)] px-3 py-2 rounded-xl bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
+                <Hand className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {Tx('Use two fingers to move the map', 'ম্যাপ সরাতে দুই আঙুল ব্যবহার করুন')}
+              </div>
+            )}
             {mapMode === 'leaflet' && !scrollZoomOn && (
               <div className="pointer-events-none absolute top-3 right-3 z-10 max-w-[calc(100%-7rem)] px-3 py-2 rounded-xl bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
                 {Tx('Click map to enable scroll zoom · Ctrl + scroll zooms', 'স্ক্রল জুম চালু করতে ম্যাপে ক্লিক করুন · Ctrl + স্ক্রলে জুম')}
@@ -623,7 +670,7 @@ export function InteractiveMap({
                 <span className="text-slate-500" aria-hidden="true">&bull;</span>
                 <span className="break-words min-w-0">{country}</span>
                 <span className="text-slate-500" aria-hidden="true">&bull;</span>
-                <span className="text-blue-700 font-bold whitespace-nowrap">{ip}</span>
+                <span className="text-blue-700 font-bold break-all min-w-0">{ip}</span>
               </div>
             </div>
           </>
@@ -632,20 +679,13 @@ export function InteractiveMap({
             <div className="p-4 rounded-full bg-blue-50 text-blue-600 mb-3">
               <Globe2 className="h-8 w-8" />
             </div>
-            <h4 className="text-sm font-semibold text-slate-700">{Tx('Coordinates Not Resolved', 'স্থানাঙ্ক পাওয়া যায়নি')}</h4>
+            <h3 className="text-sm font-semibold text-slate-700">{Tx('Coordinates Not Resolved', 'স্থানাঙ্ক পাওয়া যায়নি')}</h3>
             <p className="map-placeholder-note text-xs text-slate-600 max-w-xs mt-1">
               {Tx('Geographic coordinates could not be pinpointed for this IP or domain range.', 'এই IP বা ডোমেইন রেঞ্জের ভৌগোলিক স্থানাঙ্ক নির্দিষ্ট করা যায়নি।')}
             </p>
           </div>
         )}
       </div>
-      {toast && (
-        <div role="status" aria-live="polite"
-          className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
-          <Check className="h-4 w-4 text-emerald-400 shrink-0" />
-          <span className="break-words">{toast}</span>
-        </div>
-      )}
     </div>
   );
 }

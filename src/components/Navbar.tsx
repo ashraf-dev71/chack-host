@@ -38,14 +38,14 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
   const liveDot = online ? 'bg-emerald-600 animate-pulse' : 'bg-rose-500';
   return (
     <header id="settings-bar" className="no-print sticky top-0 z-40 w-full scroll-mt-24 border-b border-slate-200/60 bg-white/70 backdrop-blur-xl">
-      <div className="max-w-[1440px] mx-auto px-2 sm:px-6 lg:px-10 min-h-16 py-2 flex items-center justify-between gap-1.5 sm:gap-4">
+      <div className="max-w-[1440px] 2xl:max-w-[1680px] mx-auto px-2 sm:px-6 lg:px-10 min-h-16 py-2 flex items-center justify-between gap-1.5 sm:gap-4">
         {/* Brand logo */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 lg:hidden">
           <Logo className="h-8 w-8 sm:h-9 sm:w-9 drop-shadow-md" />
           <div>
             <div className="flex items-center gap-2">
               <span className="font-extrabold text-slate-900 text-[15px] sm:text-lg tracking-tight whitespace-nowrap max-[380px]:hidden">Check<span className="brand-host">Host</span></span>
-              <span className={`live-version-pill inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${livePill}`} role="status">
+              <span className={`live-version-pill max-[399px]:hidden inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${livePill}`} role="status">
                 <span className={`h-1.5 w-1.5 rounded-full ${liveDot}`}></span>
                 {liveLabel} · {APP_VERSION_LABEL}
               </span>
@@ -77,10 +77,10 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
           )}
 
           {currentIP && (
-            <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono">
-              <ShieldCheck className="h-3.5 w-3.5 text-violet-600" />
-              <span className="text-slate-500">{t(lang, 'current')}:</span>
-              <span className="text-slate-900 font-semibold">{currentIP}</span>
+            <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono min-w-0 max-w-[19rem]">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+              <span className="text-slate-500 shrink-0">{t(lang, 'current')}:</span>
+              <span className="text-slate-900 font-semibold truncate" title={currentIP}>{currentIP}</span>
             </div>
           )}
 
@@ -118,7 +118,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
               onClick={onOpenPalette}
               title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
               aria-label={`${t(lang, 'commandPalette')} (Ctrl+K)`}
-              className="grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
+              className="max-[399px]:hidden grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
             >
               <Command className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -138,7 +138,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             id="nav-refresh-btn"
             onClick={onRefresh}
             disabled={isDetecting}
-            className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-10 min-w-10 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
+            className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-10 min-w-10 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
             title={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
             aria-label={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
           >

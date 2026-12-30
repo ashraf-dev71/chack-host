@@ -5,6 +5,20 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 import { showToast } from './components/copyText.ts';
 
+// A deploy can invalidate lazy chunk hashes held by an open tab; Vite
+// fires vite:preloadError then. Reload once to pick up the new build
+// instead of leaving a dead lazy card (guarded against reload loops).
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const KEY = 'checkhost_preload_reload_at';
+    const last = Number(sessionStorage.getItem(KEY) || 0);
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem(KEY, String(Date.now()));
+  } catch { /* storage unavailable: still reload once below */ }
+  event.preventDefault();
+  window.location.reload();
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary label="app">

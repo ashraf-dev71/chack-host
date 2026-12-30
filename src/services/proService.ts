@@ -13,6 +13,8 @@ import {
   parseSoaRecord,
   parseSpf,
   parseSrvRecord,
+  refreshSslInfo,
+  daysUntil,
   selectCrtShCert,
   selectSslCert,
   type PropagationResult,
@@ -32,11 +34,17 @@ export const DKIM_SELECTORS = [
   's2',
 ];
 
+export const DEFAULT_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+export const CT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
 export async function fetchWithTimeout(
   url: string,
   timeoutMs = 8000,
   init?: RequestInit,
   externalSignal?: AbortSignal,
+  /** Hard response-size cap: a hostile/broken endpoint must not make the
+   *  phone download/parse an unbounded body. CT logs get 5MB, rest 2MB. */
+  maxBytes: number = DEFAULT_MAX_RESPONSE_BYTES,
 ): Promise<Response> {
   const controller = new AbortController();
   let settled = false;
@@ -66,6 +74,38 @@ export async function fetchWithTimeout(
     cleanup();
     throw e;
   }
+  const tooLarge = () => new Error(`Response too large (over ${maxBytes} bytes) — status unknown.`);
+  try {
+    const declared = Number(res.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try { await res.body?.cancel?.(); } catch { /* ignore */ }
+      cleanup();
+      throw tooLarge();
+    }
+  } catch (e: any) {
+    if (/too large/.test(String(e?.message || ''))) throw e;
+    /* unreadable headers: body cap below still applies */
+  }
+  const readStreamText = async (): Promise<string | null> => {
+    const reader = (res as any).body?.getReader?.();
+    if (!reader) return null;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value?.byteLength || 0;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw tooLarge();
+      }
+      chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+    return new TextDecoder().decode(merged);
+  };
   // Race every body reader against the abort signal (the underlying fetch
   // signal also tears the stream down). Cleanup runs when the body is
   // consumed, errors, or the timeout fires — whichever comes first.
@@ -83,7 +123,23 @@ export async function fetchWithTimeout(
     try {
       (res as any)[method] = async (...args: any[]) => {
         try {
-          return await Promise.race([original.apply(res, args), abortPromise]);
+          const run = (async () => {
+            if (method === 'json' || method === 'text') {
+              const streamed = await readStreamText();
+              if (streamed !== null) {
+                return method === 'text' ? streamed : JSON.parse(streamed);
+              }
+            }
+            const value = await original.apply(res, args);
+            if (method === 'text' && typeof value === 'string' &&
+                new TextEncoder().encode(value).byteLength > maxBytes) throw tooLarge();
+            if (method === 'json' && value !== undefined &&
+                JSON.stringify(value).length > maxBytes) throw tooLarge();
+            if (method === 'arrayBuffer' && value?.byteLength > maxBytes) throw tooLarge();
+            if (method === 'blob' && value?.size > maxBytes) throw tooLarge();
+            return value;
+          })();
+          return await Promise.race([run, abortPromise]);
         } finally {
           cleanup();
         }
@@ -149,58 +205,150 @@ export interface DohJsonResult {
   ms?: number;
   rcode?: number | null;
   error?: string;
+  /** true = served from the 45s DoH cache (ms is then 0, not measured). */
+  cached?: boolean;
 }
 
-/** One DoH JSON query with resolver fallback. Network/HTTP failure and
- *  SERVFAIL/REFUSED (resolver-specific) move to the next resolver;
- *  NXDOMAIN/NODATA are real answers and return immediately. Throws only
- *  on caller abort. */
-export async function dohJsonQuery(
+/* DoH result cache (45s) + resolver health. Dashboard, DNS Lab email,
+ * bulk and compare ask the same name/type repeatedly — one network run
+ * serves them all. Cache lives in sessionStorage (survives in-tab
+ * navigation, gone with the tab); in-flight dedupe is in-memory.
+ * Propagation and speed races deliberately bypass this: they query each
+ * resolver directly (dohFrom) because comparing/timing resolvers is
+ * the whole point. */
+export const DOH_CACHE_TTL_MS = 45 * 1000;
+export const RESOLVER_HEALTH_SKIP_MS = 60 * 1000;
+const DOH_CACHE_PREFIX = 'checkhost_doh_v1:';
+const resolverFailedUntil = new Map<string, number>();
+const dohCacheKeys = new Set<string>();
+
+export function clearDohCache(): void {
+  resolverFailedUntil.clear();
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      dohCacheKeys.forEach((k) => sessionStorage.removeItem(DOH_CACHE_PREFIX + k));
+    }
+    dohCacheKeys.clear();
+    if (typeof sessionStorage !== 'undefined') {
+      const keys: string[] = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (k?.startsWith(DOH_CACHE_PREFIX)) keys.push(k);
+      }
+      keys.forEach((k) => sessionStorage.removeItem(k));
+    }
+  } catch { /* storage unavailable */ }
+}
+
+function readDohCache(key: string): DohJsonResult | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(DOH_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.at !== 'number' || !parsed.result?.ok) return null;
+    if (Date.now() - parsed.at >= DOH_CACHE_TTL_MS) {
+      sessionStorage.removeItem(DOH_CACHE_PREFIX + key);
+      return null;
+    }
+    return { ...parsed.result, ms: 0, cached: true };
+  } catch {
+    return null;
+  }
+}
+
+function writeDohCache(key: string, result: DohJsonResult): void {
+  if (!result.ok) return; // failures are never cached
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const raw = JSON.stringify({ at: Date.now(), result });
+    if (raw.length > 64 * 1024) return; // huge TXT/DNSKEY sets: skip
+    sessionStorage.setItem(DOH_CACHE_PREFIX + key, raw);
+    dohCacheKeys.add(key);
+  } catch { /* quota/private mode: dedupe still applies */ }
+}
+
+/** One DoH JSON query with resolver fallback. Only Status 0 (NOERROR)
+ *  and 3 (NXDOMAIN) are answers; FORMERR/SERVFAIL/NOTIMP/REFUSED/other
+ *  and TC (truncated) move to the next resolver, else unknown.
+ *  Identical concurrent queries share one run; answers cache 45s.
+ *  A resolver that just failed is skipped for ~60s (unless all are).
+ *  Throws only on caller abort. */
+export function dohJsonQuery(
   name: string,
   type: string,
   opts: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<DohJsonResult> {
-  const timeoutMs = opts.timeoutMs ?? 6000;
+  if (opts.signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  const key = `${name.trim().toLowerCase().replace(/\.$/, '')}/${type.toUpperCase()}`;
+  const cached = readDohCache(key);
+  if (cached) return withCallerAbort(Promise.resolve(cached), opts.signal);
+  return withCallerAbort(
+    dedupeInFlight(`doh:${key}`, async () => {
+      const result = await dohJsonQueryInner(name, type, opts.timeoutMs ?? 6000);
+      writeDohCache(key, result);
+      return result;
+    }),
+    opts.signal,
+  );
+}
+
+async function dohJsonQueryInner(
+  name: string, type: string, timeoutMs: number,
+): Promise<DohJsonResult> {
   let lastError = 'All resolvers failed or timed out — status unknown.';
+  let lastRcode: number | null = null;
   let order = DOH_FALLBACK_RESOLVERS;
   try {
     const pref = localStorage.getItem('checkhost_default_resolver');
     if (pref === 'google') order = [DOH_RESOLVERS[0], DOH_RESOLVERS[1], DOH_RESOLVERS[2]];
     else if (pref === 'cloudflare') order = DOH_FALLBACK_RESOLVERS;
   } catch { /* storage unavailable */ }
+  const now = Date.now();
+  const healthy = order.filter((r) => (resolverFailedUntil.get(r.name) || 0) <= now);
+  if (healthy.length) order = healthy;
   for (const resolver of order) {
-    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const started = performance.now();
     try {
       const res = await fetchWithTimeout(resolver.url(name, type), timeoutMs, {
         headers: { accept: 'application/dns-json' },
-      }, opts.signal);
+      });
       if (!res.ok) {
         lastError = `${resolver.name} returned HTTP ${res.status}.`;
+        // 429/5xx = resolver health; other 4xx may be query-specific.
+        if (res.status === 429 || res.status >= 500) {
+          resolverFailedUntil.set(resolver.name, Date.now() + RESOLVER_HEALTH_SKIP_MS);
+        }
         continue;
       }
       const data = await res.json();
       if (!data || typeof data !== 'object' || typeof data.Status !== 'number') {
         lastError = `${resolver.name} returned an unreadable response.`;
+        resolverFailedUntil.set(resolver.name, Date.now() + RESOLVER_HEALTH_SKIP_MS);
         continue;
       }
       const ms = Math.round(performance.now() - started);
-      if (data.Status === 2 || data.Status === 5) {
-        // SERVFAIL/REFUSED can be resolver-specific — try the next one,
-        // but remember this answer if every resolver says the same.
-        lastError = `DNS status ${data.Status} from ${resolver.name}.`;
-        if (resolver === order[order.length - 1]) {
-          return { ok: false, data, resolver: resolver.name, ms, rcode: data.Status, error: lastError };
-        }
-        continue;
+      if (data.TC === true) {
+        lastError = `${resolver.name} returned a truncated (TC) answer — incomplete.`;
+        lastRcode = data.Status;
+        continue; // resolver answered: not a health failure
       }
+      if (data.Status !== 0 && data.Status !== 3) {
+        // FORMERR/SERVFAIL/NOTIMP/REFUSED/other can be resolver-specific.
+        lastError = `DNS status ${data.Status} from ${resolver.name}.`;
+        lastRcode = data.Status;
+        continue; // SERVFAIL etc. can be domain-specific, not resolver health
+      }
+      resolverFailedUntil.delete(resolver.name);
       return { ok: true, data, resolver: resolver.name, ms, rcode: data.Status };
-    } catch (e: any) {
-      if (isCallerAbort(opts.signal)) throw e;
+    } catch {
       lastError = `${resolver.name} request failed or timed out.`;
+      resolverFailedUntil.set(resolver.name, Date.now() + RESOLVER_HEALTH_SKIP_MS);
     }
   }
-  return { ok: false, rcode: null, error: lastError };
+  return { ok: false, rcode: lastRcode, error: lastError };
 }
 
 /* ---------- WHOIS via RDAP, resilient ----------
@@ -241,7 +389,7 @@ function fetchRdapBootstrap(kind: 'dns' | 'ipv4' | 'ipv6'): Promise<any[]> {
 
 /** Await a shared promise, but let this caller stop waiting on abort
  *  without cancelling the shared work for anyone else. */
-function withCallerAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+export function withCallerAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
   return Promise.race([
@@ -275,11 +423,93 @@ async function fetchRdapFrom(url: string, query: string, isIP: boolean, signal?:
   if (!data || typeof data !== 'object' || data.errorCode) {
     throw new RdapError('failed', 'RDAP registry returned no usable record for this query.');
   }
-  return isIP ? parseRdapIp(data, query) : parseRdapDomain(data, query);
+  // Source label names the server that actually answered (rdap.org
+  // bootstrap vs the registry fallback), never a hardcoded rdap.org.
+  let host = 'RDAP';
+  try { host = new URL(url).hostname; } catch { /* keep generic */ }
+  const source = host === 'rdap.org' ? 'RDAP via rdap.org' : `RDAP via registry (${host})`;
+  return isIP ? parseRdapIp(data, query, source) : parseRdapDomain(data, query, new Date(), source);
 }
 
-export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSignal): Promise<RdapInfo> {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+/* RDAP result cache: positive 1h, definitive not-found 10m, in
+ * sessionStorage. daysToExpiry is recomputed on read. Concurrent
+ * identical lookups share one run via dedupeInFlight. */
+export const RDAP_CACHE_TTL_MS = 60 * 60 * 1000;
+export const RDAP_NEGATIVE_TTL_MS = 10 * 60 * 1000;
+const RDAP_CACHE_PREFIX = 'checkhost_rdap_v1:';
+const rdapCacheKeys = new Set<string>();
+
+export function clearRdapCache(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      rdapCacheKeys.forEach((k) => sessionStorage.removeItem(RDAP_CACHE_PREFIX + k));
+      const keys: string[] = [];
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i);
+        if (k?.startsWith(RDAP_CACHE_PREFIX)) keys.push(k);
+      }
+      keys.forEach((k) => sessionStorage.removeItem(k));
+    }
+  } catch { /* storage unavailable */ }
+  rdapCacheKeys.clear();
+}
+
+function readRdapCache(key: string): { info?: RdapInfo; negative?: string } | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(RDAP_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.at !== 'number') return null;
+    const ttl = parsed.negative ? RDAP_NEGATIVE_TTL_MS : RDAP_CACHE_TTL_MS;
+    if (Date.now() - parsed.at >= ttl) {
+      sessionStorage.removeItem(RDAP_CACHE_PREFIX + key);
+      return null;
+    }
+    if (parsed.negative) return { negative: String(parsed.negative) };
+    if (!parsed.info || typeof parsed.info !== 'object') return null;
+    const info = { ...parsed.info } as RdapInfo;
+    if (info.expiresAt) info.daysToExpiry = daysUntil(info.expiresAt);
+    return { info };
+  } catch {
+    return null;
+  }
+}
+
+function writeRdapCache(key: string, entry: { info?: RdapInfo; negative?: string }): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    sessionStorage.setItem(RDAP_CACHE_PREFIX + key, JSON.stringify({ at: Date.now(), ...entry }));
+    rdapCacheKeys.add(key);
+  } catch { /* quota/private mode */ }
+}
+
+export function fetchRdap(query: string, isIP: boolean, signal?: AbortSignal): Promise<RdapInfo> {
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  const key = `${isIP ? 'ip' : 'domain'}:${query.trim().toLowerCase()}`;
+  const cached = readRdapCache(key);
+  if (cached?.info) return withCallerAbort(Promise.resolve(cached.info), signal);
+  if (cached?.negative) {
+    return withCallerAbort(Promise.reject(new RdapError('not-found', cached.negative)), signal);
+  }
+  return withCallerAbort(
+    dedupeInFlight(`rdap:${key}`, async () => {
+      try {
+        const info = await fetchRdapInner(query, isIP);
+        writeRdapCache(key, { info });
+        return info;
+      } catch (e: any) {
+        if (e instanceof RdapError && e.code === 'not-found') {
+          writeRdapCache(key, { negative: e.message });
+        }
+        throw e;
+      }
+    }),
+    signal,
+  );
+}
+
+async function fetchRdapInner(query: string, isIP: boolean): Promise<RdapInfo> {
   const path = isIP ? 'ip' : 'domain';
   // IPv6 colons stay literal in the path — encodeURIComponent turns them
   // into %3A and rdap.org answers HTTP 400, so WHOIS could never load
@@ -291,22 +521,20 @@ export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSign
   let lastErr: any;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return await fetchRdapFrom(primaryUrl, query, isIP, signal);
+      return await fetchRdapFrom(primaryUrl, query, isIP);
     } catch (e: any) {
-      if (isCallerAbort(signal)) throw e;
       if (e instanceof RdapError && e.code !== 'unreachable') throw e;
-      lastErr = e; // network failure / timeout / 429 / 5xx: retry once
-      if (attempt === 0) await abortableSleep(700, signal);
+      lastErr = e; // network failure / timeout / 429 / 5xx / wrong record: retry once
+      if (attempt === 0) await abortableSleep(700);
     }
   }
   // Fallback: IANA bootstrap → registry RDAP directly.
   try {
     const kind = !isIP ? 'dns' : query.includes(':') ? 'ipv6' : 'ipv4';
-    const services = await withCallerAbort(fetchRdapBootstrap(kind), signal);
+    const services = await fetchRdapBootstrap(kind);
     const base = rdapBootstrapBase(services, query, isIP);
-    if (base) return await fetchRdapFrom(`${base}${path}/${encodedQuery}`, query, isIP, signal);
+    if (base) return await fetchRdapFrom(`${base}${path}/${encodedQuery}`, query, isIP);
   } catch (e: any) {
-    if (isCallerAbort(signal)) throw e;
     if (e instanceof RdapError && e.code === 'not-found') throw e;
     lastErr = e;
   }
@@ -329,14 +557,17 @@ export async function fetchRdap(query: string, isIP: boolean, signal?: AbortSign
  */
 export const CT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 export const CT_NEGATIVE_TTL_MS = 30 * 60 * 1000;
-const CT_CACHE_PREFIX = 'checkhost_ct_v1:';
+const CT_CACHE_PREFIX = 'checkhost_ct_v2:'; // v2: v1 could hold poisoned empty subdomains
 
 interface CtCacheEntry {
   at: number;
   ssl?: SslInfo | null;
   subdomains?: string[] | null;
+  subdomainsTruncated?: boolean;
   sslNegativeAt?: number;
   subdomainsNegativeAt?: number;
+  sslAt?: number;
+  subdomainsAt?: number;
 }
 const ctMemoryCache = new Map<string, CtCacheEntry>();
 
@@ -353,11 +584,15 @@ function readCtCache(domain: string): CtCacheEntry | null {
     const entry: CtCacheEntry = {
       at: parsed.at,
       ssl: parsed.ssl && typeof parsed.ssl === 'object' ? parsed.ssl : undefined,
-      subdomains: Array.isArray(parsed.subdomains)
+      // An empty cached list is poison, never a verdict — ignore it.
+      subdomains: Array.isArray(parsed.subdomains) && parsed.subdomains.length
         ? parsed.subdomains.filter((n: any) => typeof n === 'string') : undefined,
+      subdomainsTruncated: parsed.subdomainsTruncated === true,
       sslNegativeAt: typeof parsed.sslNegativeAt === 'number' ? parsed.sslNegativeAt : undefined,
       subdomainsNegativeAt: typeof parsed.subdomainsNegativeAt === 'number'
         ? parsed.subdomainsNegativeAt : undefined,
+      sslAt: typeof parsed.sslAt === 'number' ? parsed.sslAt : undefined,
+      subdomainsAt: typeof parsed.subdomainsAt === 'number' ? parsed.subdomainsAt : undefined,
     };
     ctMemoryCache.set(key, entry);
     return entry;
@@ -366,10 +601,33 @@ function readCtCache(domain: string): CtCacheEntry | null {
   }
 }
 
+export const SUBDOMAINS_CAP = 2000;
+export type SubdomainList = string[] & { truncated?: boolean };
+function capSubdomains(list: string[]): SubdomainList {
+  const capped = list.slice(0, SUBDOMAINS_CAP) as SubdomainList;
+  if (list.length > SUBDOMAINS_CAP) capped.truncated = true;
+  return capped;
+}
+
 function writeCtCache(domain: string, patch: Partial<CtCacheEntry>): void {
   const key = domain.toLowerCase();
-  const entry: CtCacheEntry = { ...(readCtCache(key) || { at: Date.now() }), ...patch };
-  if (patch.ssl || patch.subdomains) entry.at = Date.now();
+  const cleanPatch = { ...patch };
+  // Cache poisoning guard: an empty subdomain list from ONE source must
+  // never be cached (or overwrite a good list). Empty is only ever the
+  // both-sources negative (subdomainsNegativeAt).
+  if (Array.isArray(cleanPatch.subdomains)) {
+    if (!cleanPatch.subdomains.length) {
+      delete cleanPatch.subdomains;
+      delete cleanPatch.subdomainsTruncated;
+    } else if (cleanPatch.subdomains.length > SUBDOMAINS_CAP) {
+      cleanPatch.subdomains = cleanPatch.subdomains.slice(0, SUBDOMAINS_CAP);
+      cleanPatch.subdomainsTruncated = true;
+    }
+  }
+  const entry: CtCacheEntry = { ...(readCtCache(key) || { at: Date.now() }), ...cleanPatch };
+  if (cleanPatch.ssl) entry.sslAt = Date.now();
+  if (cleanPatch.subdomains) entry.subdomainsAt = Date.now();
+  entry.at = Math.max(entry.sslAt || 0, entry.subdomainsAt || 0, entry.at || 0) || Date.now();
   ctMemoryCache.set(key, entry);
   try {
     if (typeof localStorage !== 'undefined') {
@@ -381,6 +639,7 @@ function writeCtCache(domain: string, patch: Partial<CtCacheEntry>): void {
 export interface CachedCt {
   ssl: SslInfo | null;
   subdomains: string[] | null;
+  subdomainsTruncated: boolean;
   cachedAt: number;
   ageMs: number;
   sslNegative: boolean;
@@ -393,24 +652,30 @@ export function getCachedCt(domain: string): CachedCt | null {
   const entry = readCtCache(domain);
   if (!entry) return null;
   const now = Date.now();
-  const fresh = now - entry.at < CT_CACHE_TTL_MS;
-  const ssl = fresh && entry.ssl
-    ? { ...entry.ssl, cached: true, cacheAgeMs: now - entry.at } : null;
-  const subdomains = fresh && Array.isArray(entry.subdomains) ? entry.subdomains : null;
+  const sslAt = entry.sslAt ?? entry.at;
+  const subdomainsAt = entry.subdomainsAt ?? entry.at;
+  const ssl = now - sslAt < CT_CACHE_TTL_MS && entry.ssl
+    ? { ...refreshSslInfo(entry.ssl, new Date(now)), cached: true, cacheAgeMs: now - sslAt } : null;
+  const subdomains = now - subdomainsAt < CT_CACHE_TTL_MS && Array.isArray(entry.subdomains) && entry.subdomains.length
+    ? entry.subdomains : null;
   const sslNegative = Boolean(entry.sslNegativeAt &&
     now - entry.sslNegativeAt < CT_NEGATIVE_TTL_MS);
   const subdomainsNegative = Boolean(entry.subdomainsNegativeAt &&
     now - entry.subdomainsNegativeAt < CT_NEGATIVE_TTL_MS);
   if (!ssl && !subdomains && !sslNegative && !subdomainsNegative) return null;
-  return { ssl, subdomains, cachedAt: entry.at, ageMs: now - entry.at, sslNegative, subdomainsNegative };
+  return { ssl, subdomains, subdomainsTruncated: Boolean(subdomains && entry.subdomainsTruncated), cachedAt: entry.at, ageMs: now - entry.at, sslNegative, subdomainsNegative };
 }
 
 export function getCachedSslInfo(domain: string): SslInfo | null {
   return getCachedCt(domain)?.ssl ?? null;
 }
 
-export function getCachedSubdomains(domain: string): string[] | null {
-  return getCachedCt(domain)?.subdomains ?? null;
+export function getCachedSubdomains(domain: string): SubdomainList | null {
+  const cached = getCachedCt(domain);
+  if (!cached?.subdomains) return null;
+  const list = [...cached.subdomains] as SubdomainList;
+  if (cached.subdomainsTruncated) list.truncated = true;
+  return list;
 }
 
 export function clearCtCache(domain?: string): void {
@@ -420,6 +685,16 @@ export function clearCtCache(domain?: string): void {
     return;
   }
   ctMemoryCache.clear();
+  try {
+    if (typeof localStorage !== 'undefined' && typeof localStorage.length === 'number') {
+      const keys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k?.startsWith(CT_CACHE_PREFIX)) keys.push(k);
+      }
+      keys.forEach((k) => localStorage.removeItem(k));
+    }
+  } catch { /* ignore */ }
 }
 
 /** crt.sh fetch with one retry after backoff on 5xx/network failure. */
@@ -429,7 +704,7 @@ async function fetchCrtShEntries(query: string): Promise<any[]> {
     try {
       const res = await fetchWithTimeout(
         `https://crt.sh/?q=${encodeURIComponent(query)}&output=json`,
-        12000,
+        12000, undefined, undefined, CT_MAX_RESPONSE_BYTES,
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -448,14 +723,16 @@ async function fetchCrtShEntries(query: string): Promise<any[]> {
 }
 
 function cacheFromSpotterIssuances(domain: string, issuances: any[]): {
-  ssl: SslInfo | null; subdomains: string[];
+  ssl: SslInfo | null; subdomains: SubdomainList;
 } {
   const ssl = selectSslCert(issuances, domain);
   const names = issuances.flatMap((i: any) => (Array.isArray(i?.dns_names) ? i.dns_names : []));
-  const subdomains = extractSubdomains(names, domain);
+  const subdomains = capSubdomains(extractSubdomains(names, domain));
   writeCtCache(domain, {
     ...(ssl ? { ssl: { ...ssl, fetchedAt: new Date().toISOString() } } : {}),
-    subdomains,
+    ...(subdomains.length
+      ? { subdomains: [...subdomains], subdomainsTruncated: subdomains.truncated }
+      : {}),
   });
   return { ssl, subdomains };
 }
@@ -602,9 +879,12 @@ export async function fetchDnsSecurity(
             // iodef-only (or other non-issue tags) restricts nothing.
             status: iodefOnly ? 'warn' : 'pass',
             record: (caaRaw || []).join(' | '),
-            detail: issue
-              ? `CAA restricts certificate issuance to: ${issue.value}.`
-              : 'CAA records present but none restrict issuance (no issue/issuewild — iodef only reports) — any CA may still issue.',
+            // CAA issue ";" is the RFC 8659 "no CA may issue" value.
+            detail: issue && issue.value.trim() === ';'
+              ? 'CAA issue ";" — no certificate authority is authorised to issue for this domain.'
+              : issue
+                ? `CAA restricts certificate issuance to: ${issue.value}.`
+                : 'CAA records present but none restrict issuance (no issue/issuewild — iodef only reports) — any CA may still issue.',
             detailKey: issue ? 'caa-restricted' : 'caa-iodef-only',
             detailValue: issue?.value,
           }
@@ -641,6 +921,9 @@ export async function fetchPropagation(
         }, signal);
         if (!res.ok) return { resolver: resolver.name, answers: null, error: `HTTP ${res.status}` };
         const data = await res.json();
+        if (data?.TC === true) {
+          return { resolver: resolver.name, answers: null, error: 'Truncated (TC) answer' };
+        }
         if (typeof data?.Status === 'number' && data.Status !== 0 && data.Status !== 3) {
           return { resolver: resolver.name, answers: null, error: `DNS status ${data.Status}` };
         }
@@ -696,7 +979,7 @@ export function fetchCertSpotterIssuances(
   const promise = (async () => {
     const res = await fetchWithTimeout(
       `https://api.certspotter.com/v1/issuances?domain=${encodeURIComponent(domain)}&include_subdomains=true&expand=dns_names&expand=issuer`,
-      12000,
+      12000, undefined, undefined, CT_MAX_RESPONSE_BYTES,
     );
     if (res.status === 429) throw new Error('rate-limited');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -713,9 +996,13 @@ export function fetchCertSpotterIssuances(
 
 export function fetchSubdomains(
   domain: string, signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<SubdomainList> {
   const cached = getCachedCt(domain);
-  if (cached?.subdomains) return withCallerAbort(Promise.resolve(cached.subdomains), signal);
+  if (cached?.subdomains) {
+    const list = [...cached.subdomains] as SubdomainList;
+    if (cached.subdomainsTruncated) list.truncated = true;
+    return withCallerAbort(Promise.resolve(list), signal);
+  }
   if (cached?.subdomainsNegative) return withCallerAbort(Promise.resolve([]), signal);
   return withCallerAbort(
     dedupeInFlight(`subdomains:${domain.toLowerCase()}`, () => fetchSubdomainsInner(domain)),
@@ -723,7 +1010,7 @@ export function fetchSubdomains(
   );
 }
 
-async function fetchSubdomainsInner(domain: string): Promise<string[]> {
+async function fetchSubdomainsInner(domain: string): Promise<SubdomainList> {
   // CertSpotter primary (also fills the shared SSL cache).
   let spotterEmpty = false;
   let rateLimited = false;
@@ -739,10 +1026,12 @@ async function fetchSubdomainsInner(domain: string): Promise<string[]> {
   try {
     const entries = await fetchCrtShEntries(`%.${domain}`);
     const names = entries.flatMap((e: any) => String(e?.name_value || '').split('\n'));
-    const subdomains = extractSubdomains(names, domain);
+    const subdomains = capSubdomains(extractSubdomains(names, domain));
     const ssl = selectCrtShCert(entries, domain);
     writeCtCache(domain, {
-      subdomains,
+      ...(subdomains.length
+        ? { subdomains: [...subdomains], subdomainsTruncated: subdomains.truncated }
+        : {}),
       ...(ssl ? { ssl: { ...ssl, fetchedAt: new Date().toISOString() } } : {}),
     });
     if (subdomains.length > 0) return subdomains;

@@ -1,12 +1,13 @@
 import type { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData, BulkLiteResult } from '../types.ts';
 import {
-  dohJsonQuery, fetchDnsSecurity, fetchRdap, fetchWithTimeout,
-  parseCaaRecord, parseSoaRecord, parseSrvRecord,
+  dedupeInFlight, dohJsonQuery, fetchDnsSecurity, fetchRdap, fetchWithTimeout,
+  parseCaaRecord, parseSoaRecord, parseSrvRecord, withCallerAbort,
 } from './proService.ts';
 import {
   buildSecuritySignals, callingCodeForCountry, classifyIpAddress,
   currencyCodeForCountry, isNullMx, isValidIpv6, LookupError,
-  nonPublicIpMessage, normalizeTxtRecords, parseUserAgent, sanitizeInput,
+  nonPublicIpMessage, normalizeIpAddress, normalizeTxtRecords, parseAsnNumber,
+  parseUserAgent, sanitizeInput,
 } from './proLogic.ts';
 
 export { sanitizeInput, isValidIpv6 } from './proLogic.ts';
@@ -80,6 +81,25 @@ const isIpv4 = (value: string) =>
 const isIpAddress = (value: unknown): value is string =>
   typeof value === 'string' && (isIpv4(value.trim()) || isValidIpv6(value.trim().toLowerCase()));
 
+/** Provider flag image URL: https only, real public host, no credentials.
+ *  Anything else is dropped (emoji flag remains) — never load a
+ *  provider-supplied http/private/LAN URL into the page. */
+const validFlagUrl = (value: unknown): string | undefined => {
+  const raw = asString(value);
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password) return undefined;
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host.includes('.') && !host.includes(':')) return undefined;
+    if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return undefined;
+    if ((isIpv4(host) || isValidIpv6(host)) && classifyIpAddress(host) !== 'public') return undefined;
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Fetch Cloudflare trace directly from edge.
  * Single primary endpoint; fallbacks only on failure (was a 3-way race
@@ -94,23 +114,28 @@ export function getCachedCloudflareTrace(): CloudflareTrace | null {
   return { ...lastTrace.trace, cached: true };
 }
 
-export async function fetchCloudflareTrace(
+export function fetchCloudflareTrace(
   opts: { signal?: AbortSignal; force?: boolean } = {},
 ): Promise<CloudflareTrace | null> {
+  if (opts.signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
   if (!opts.force) {
     const cached = getCachedCloudflareTrace();
-    if (cached) return cached;
+    if (cached) return Promise.resolve(cached);
   }
+  // Concurrent callers (dashboard + latency card) share one trace run.
+  return withCallerAbort(dedupeInFlight('cloudflare-trace', fetchCloudflareTraceInner), opts.signal);
+}
+
+async function fetchCloudflareTraceInner(): Promise<CloudflareTrace | null> {
   const endpoints = [
     'https://cloudflare.com/cdn-cgi/trace',
     'https://1.1.1.1/cdn-cgi/trace',
     'https://one.one.one.one/cdn-cgi/trace',
   ];
   for (const url of endpoints) {
-    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const started = performance.now();
     try {
-      const res = await fetchWithTimeout(url, 4000, { cache: 'no-store' }, opts.signal);
+      const res = await fetchWithTimeout(url, 4000, { cache: 'no-store' });
       if (!res.ok) continue;
       const trace = parseCloudflareTraceText(await res.text());
       // A garbage 200 (captive portal / proxy page) must not be accepted.
@@ -123,8 +148,7 @@ export async function fetchCloudflareTrace(
       trace.cached = false;
       lastTrace = { at: Date.now(), trace };
       return trace;
-    } catch (e: any) {
-      if (opts.signal?.aborted) throw e;
+    } catch {
       // try the next endpoint
     }
   }
@@ -434,7 +458,7 @@ async function tryIpwho(targetIP: string, signal?: AbortSignal): Promise<GeoPart
   }
   if (!isIpAddress(data.ip)) return null;
   const ip = data.ip.trim();
-  if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) return null;
+  if (targetIP && normalizeIpAddress(ip) !== normalizeIpAddress(targetIP)) return null;
   const countryCode = asString(data.country_code) || '';
   // Currency/calling fallback from the provider-reported country when
   // the provider omits them (the "Currency N/A" bug). Reference data,
@@ -450,7 +474,7 @@ async function tryIpwho(targetIP: string, signal?: AbortSignal): Promise<GeoPart
     country: asString(data.country) || 'Unknown',
     countryCode,
     countryFlag: asString(data.flag?.emoji) || getFlagEmoji(asString(data.country_code)),
-    countryFlagSvg: asString(data.flag?.img),
+    countryFlagSvg: validFlagUrl(data.flag?.img),
     continent: asString(data.continent) || 'Unknown',
     continentCode: asString(data.continent_code),
     postal: asString(data.postal),
@@ -470,7 +494,7 @@ async function tryIpwho(targetIP: string, signal?: AbortSignal): Promise<GeoPart
       symbol: asString(data.currency?.symbol) || currencyFromCode(currencyCode)?.symbol || '',
     } : undefined,
     connection: {
-      asn: typeof data.connection?.asn === 'number' || typeof data.connection?.asn === 'string' ? data.connection.asn : undefined,
+      asn: parseAsnNumber(data.connection?.asn) ?? undefined,
       org: asString(data.connection?.org),
       isp: asString(data.connection?.isp),
       domain: asString(data.connection?.domain),
@@ -526,7 +550,7 @@ async function tryFreeIpapi(targetIP: string, signal?: AbortSignal): Promise<Geo
   if (!data || typeof data !== 'object' || !isIpAddress(data.ipAddress)) return null;
   const ip = data.ipAddress.trim();
   // Never present the visitor's own IP as the searched target.
-  if (targetIP && ip.toLowerCase() !== targetIP.toLowerCase()) return null;
+  if (targetIP && normalizeIpAddress(ip) !== normalizeIpAddress(targetIP)) return null;
   // Country-level lists: currencies[0] is the primary currency (USD before
   // the USN/USS fund codes), phoneCodes[0] the calling code. timeZones lists
   // EVERY zone in the country, so only a single-zone country (e.g. BD ->
@@ -562,7 +586,7 @@ async function tryFreeIpapi(targetIP: string, signal?: AbortSignal): Promise<Geo
     ),
     // Real provider fields only — no invented ISP.
     connection: {
-      asn: typeof data.asn === 'number' || asString(data.asn) ? data.asn : undefined,
+      asn: parseAsnNumber(data.asn) ?? undefined,
       org: asString(data.asnOrganization),
       type: connectionType,
     },
@@ -617,7 +641,7 @@ async function tryIpifyOwnIp(signal?: AbortSignal): Promise<GeoPartial | null> {
    `cacheAgeMs` are exported so the UI can label them. Partial
    (geoKnown:false) results are never cached. */
 export const IP_DETAILS_CACHE_TTL_MS = 5 * 60 * 1000;
-const IP_CACHE_PREFIX = 'checkhost_ip_v1:';
+const IP_CACHE_PREFIX = 'checkhost_ip_v2:'; // v2: v1 could hold partial-DNS results
 const ipMemoryCache = new Map<string, { at: number; details: IPDetails }>();
 
 const ipCacheKey = (query?: string): string => {
@@ -639,6 +663,9 @@ export function getCachedIPDetails(query?: string): IPDetails | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed.at !== 'number' || !parsed.details?.ip) return null;
+    if (parsed.details.geoKnown === false) return null;
+    if (Array.isArray(parsed.details.dnsData?.unknownTypes) &&
+        parsed.details.dnsData.unknownTypes.length) return null;
     if (now - parsed.at >= IP_DETAILS_CACHE_TTL_MS) return null;
     ipMemoryCache.set(key, { at: parsed.at, details: parsed.details });
     return { ...parsed.details, cached: true, cacheAgeMs: now - parsed.at };
@@ -659,6 +686,9 @@ export function clearIPDetailsCache(query?: string): void {
 
 function storeIPDetailsCache(query: string | undefined, details: IPDetails): void {
   if (details.geoKnown === false) return;
+  // Partial DNS (some record types unknown) must not be frozen for 5
+  // minutes — a retry should be able to complete the picture.
+  if (details.dnsData?.unknownTypes?.length) return;
   const key = ipCacheKey(query);
   const at = Date.now();
   ipMemoryCache.set(key, { at, details });
@@ -669,44 +699,65 @@ function storeIPDetailsCache(query: string | undefined, details: IPDetails): voi
   } catch { /* quota/private mode: memory cache still works */ }
 }
 
+export const GEO_HEDGE_MS = 800;
+
+/** Hedged geo lookup: ipwho.is first; freeipapi starts only if the
+ *  primary has not answered within ~800ms (or fails sooner). A fast
+ *  primary answer costs ONE request (data diet); a slow one still gets
+ *  the fallback race. First valid result wins, loser is aborted. */
 async function raceGeoProviders(
   targetIP: string, signal?: AbortSignal,
 ): Promise<GeoPartial> {
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const controllers = [new AbortController(), new AbortController()];
   const linkAbort = () => controllers.forEach((c) => c.abort());
-  if (signal) {
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    signal.addEventListener('abort', linkAbort, { once: true });
-  }
-  const attempts = [
-    tryIpwho(targetIP, controllers[0].signal),
-    tryFreeIpapi(targetIP, controllers[1].signal),
-  ];
+  signal?.addEventListener('abort', linkAbort, { once: true });
   try {
     const geo = await new Promise<GeoPartial | null>((resolve, reject) => {
-      let remaining = attempts.length;
+      let settled = false;
+      let started = 0;
+      let finished = 0;
       let lookupError: unknown = null;
-      attempts.forEach((attempt, i) => {
-        attempt.then((result) => {
-          if (result) {
-            controllers.forEach((c, j) => { if (j !== i) c.abort(); });
+      let hedgeTimer: ReturnType<typeof setTimeout> | null = null;
+      const finishOne = () => {
+        finished++;
+        if (!settled && started === finished) {
+          settled = true;
+          if (lookupError) reject(lookupError);
+          else resolve(null);
+        }
+      };
+      const startAttempt = (index: number, run: () => Promise<GeoPartial | null>) => {
+        started++;
+        run().then((result) => {
+          if (result && !settled) {
+            settled = true;
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            controllers.forEach((c, j) => { if (j !== index) c.abort(); });
             resolve(result);
             return;
           }
-          if (--remaining === 0) {
-            if (lookupError) reject(lookupError);
-            else resolve(null);
+          // Primary answered empty/failed fast: hedge immediately.
+          if (index === 0 && started === 1 && !settled) {
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            startAttempt(1, () => tryFreeIpapi(targetIP, controllers[1].signal));
           }
+          finishOne();
         }).catch((e) => {
-          // Honest diagnosis (reserved/private) is remembered and only
-          // surfaces if no provider returns a valid result.
           if (e instanceof LookupError) lookupError = e;
-          if (--remaining === 0) {
-            if (lookupError) reject(lookupError);
-            else resolve(null);
+          if (index === 0 && started === 1 && !settled) {
+            if (hedgeTimer) clearTimeout(hedgeTimer);
+            startAttempt(1, () => tryFreeIpapi(targetIP, controllers[1].signal));
           }
+          finishOne();
         });
-      });
+      };
+      startAttempt(0, () => tryIpwho(targetIP, controllers[0].signal));
+      hedgeTimer = setTimeout(() => {
+        if (!settled && started === 1) {
+          startAttempt(1, () => tryFreeIpapi(targetIP, controllers[1].signal));
+        }
+      }, GEO_HEDGE_MS);
     });
     if (geo) return geo;
   } finally {
@@ -724,13 +775,30 @@ async function raceGeoProviders(
     'Unable to retrieve IP details — geolocation providers are unreachable right now. Please check your connection and retry.');
 }
 
-export async function fetchIPDetails(
+export function fetchIPDetails(
   query?: string,
   opts?: { signal?: AbortSignal; bypassCache?: boolean } | AbortSignal,
 ): Promise<IPDetails> {
   const signal = opts instanceof AbortSignal ? opts : opts?.signal;
   const bypassCache = opts instanceof AbortSignal ? false : opts?.bypassCache;
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+  if (signal?.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  if (!bypassCache) {
+    const cached = getCachedIPDetails(query);
+    if (cached) return Promise.resolve(cached);
+  }
+  // Dashboard + compare + bulk asking the same query share one run;
+  // a caller aborting only stops its own wait.
+  return withCallerAbort(
+    dedupeInFlight(`ip-details:${ipCacheKey(query)}${bypassCache ? ':fresh' : ''}`,
+      () => fetchIPDetailsInner(query, bypassCache)),
+    signal,
+  );
+}
+
+async function fetchIPDetailsInner(
+  query?: string, bypassCache?: boolean,
+): Promise<IPDetails> {
+  const signal: AbortSignal | undefined = undefined;
   if (!bypassCache) {
     const cached = getCachedIPDetails(query);
     if (cached) return cached;
@@ -742,6 +810,7 @@ export async function fetchIPDetails(
   let resolvedIpv6: string[] = [];
   let dnsDataPromise: Promise<DomainDNSData> | null = null;
   let httpProbePromise: ReturnType<typeof probeHostHttp> | null = null;
+  let nonPublicResolved: string | null = null;
 
   if (query && query.trim()) {
     const { clean, isIP, isDomain } = sanitizeInput(query);
@@ -754,10 +823,18 @@ export async function fetchIPDetails(
       resolvedIPs = resolved.allIPs;
       resolvedIpv4 = resolved.ipv4;
       resolvedIpv6 = resolved.ipv6;
+      // A domain resolving to a private/reserved address must not leak
+      // that address to geo APIs, and must not be HTTP-probed (the probe
+      // would connect to a LAN/internal host — SSRF-shaped). DNS data is
+      // still shown as an honest partial. Any non-public address in the
+      // set also suppresses the probe, since the browser may pick it.
+      const allResolved = [...resolved.ipv4, ...resolved.ipv6];
+      nonPublicResolved = classifyIpAddress(targetIP) !== 'public' ? targetIP : null;
+      const anyNonPublic = allResolved.some((ip) => classifyIpAddress(ip) !== 'public');
       dnsDataPromise = fetchDomainDNSData(clean, signal);
-      httpProbePromise = probeHostHttp(clean, signal);
+      httpProbePromise = anyNonPublic ? null : probeHostHttp(clean, signal);
       dnsDataPromise.catch(() => {});
-      httpProbePromise.catch(() => {});
+      httpProbePromise?.catch(() => {});
     } else if (isIP) {
       targetIP = clean;
       if (classifyIpAddress(clean) !== 'public') {
@@ -774,7 +851,20 @@ export async function fetchIPDetails(
   const reversePromise = !queriedDomain && targetIP
     ? resolveReverseDNS(targetIP, signal).catch(() => undefined)
     : Promise.resolve(undefined);
-  const geoPromise = raceGeoProviders(targetIP, signal);
+  const geoPromise: Promise<GeoPartial> = nonPublicResolved
+    ? Promise.resolve({
+        ip: targetIP,
+        type: targetIP.includes(':') ? 'IPv6' : 'IPv4',
+        city: 'Unknown', region: 'Unknown', country: 'Unknown', countryCode: '',
+        continent: 'Unknown', latitude: null, longitude: null,
+        timezone: { id: 'Unknown' }, connection: {},
+        security: buildSecuritySignals({}),
+        source: 'DNS only — resolved address is non-public',
+        fetchedAt: new Date().toISOString(),
+        geoKnown: false,
+        geoError: `${nonPublicIpMessage(targetIP)} The address was not sent to geolocation providers and the host was not probed.`,
+      } as GeoPartial)
+    : raceGeoProviders(targetIP, signal);
 
   const settled = await Promise.allSettled([
     geoPromise,
@@ -829,7 +919,7 @@ export async function fetchIPDetails(
       ...geo.connection,
       domain: queriedDomain || geo.connection.domain,
     },
-    source: queriedDomain ? `DNS + ${geo.source}` : geo.source,
+    source: queriedDomain && geo.geoKnown !== false ? `DNS + ${geo.source}` : geo.source,
     geoSource: geo.source,
     cached: false,
     cacheAgeMs: 0,
@@ -869,8 +959,13 @@ export async function fetchBulkLite(
       };
     }
   }
+  // Same non-public guard as the dashboard: never send a private/
+  // reserved resolved address to geo providers.
+  const nonPublic = ip && classifyIpAddress(ip) !== 'public' ? ip : null;
   const [geoResult, rdapResult] = await Promise.allSettled([
-    raceGeoProviders(ip || '', signal),
+    nonPublic
+      ? Promise.reject(new LookupError('non-public-ip', nonPublicIpMessage(nonPublic)))
+      : raceGeoProviders(ip || '', signal),
     isDomain ? fetchRdap(clean, false, signal) : Promise.resolve(null),
   ]);
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -893,7 +988,9 @@ export async function fetchBulkLite(
     registrar: rdap?.registrar,
     expiresAt: rdap?.expiresAt,
     daysToExpiry: rdap ? rdap.daysToExpiry ?? null : null,
-    geoError: geo ? undefined : 'Geolocation providers unreachable — location/ISP unknown.',
+    geoError: geo ? undefined
+      : nonPublic ? `${nonPublicIpMessage(nonPublic)} The address was not sent to geolocation providers.`
+      : 'Geolocation providers unreachable — location/ISP unknown.',
     rdapError: isDomain && !rdap
       ? (rdapResult.status === 'rejected'
         ? String(rdapResult.reason?.message || 'RDAP lookup failed.')

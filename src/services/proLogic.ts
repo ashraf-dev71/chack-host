@@ -89,7 +89,17 @@ function eventDate(events: any, action: string): string | undefined {
   return typeof found?.eventDate === 'string' ? found.eventDate : undefined;
 }
 
-export function parseRdapDomain(data: any, query: string, now: Date = new Date()): RdapInfo {
+export function parseRdapDomain(
+  data: any, query: string, now: Date = new Date(), source = 'RDAP via rdap.org',
+): RdapInfo {
+  // A registry/proxy answering with a DIFFERENT domain's record must never
+  // be presented as this domain's WHOIS. ldhName (or unicodeName) must
+  // match the query when published.
+  const normName = (v: unknown) => (asString(v) || '').toLowerCase().replace(/\.$/, '');
+  const ldh = normName(data?.ldhName);
+  if (ldh && ldh !== normName(query) && normName(data?.unicodeName) !== normName(query)) {
+    throw new Error(`RDAP record is for ${ldh}, not ${query}.`);
+  }
   const entities = Array.isArray(data?.entities) ? data.entities : [];
   const registrarEntity = entityByRole(entities, 'registrar');
   const registrantEntity = entityByRole(entities, 'registrant');
@@ -130,11 +140,11 @@ export function parseRdapDomain(data: any, query: string, now: Date = new Date()
       typeof data?.secureDNS?.delegationSigned === 'boolean'
         ? data.secureDNS.delegationSigned
         : null,
-    source: 'RDAP via rdap.org',
+    source,
   };
 }
 
-export function parseRdapIp(data: any, query: string): RdapInfo {
+export function parseRdapIp(data: any, query: string, source = 'RDAP via rdap.org'): RdapInfo {
   const entities = Array.isArray(data?.entities) ? data.entities : [];
   const registrant = entityByRole(entities, 'registrant');
   const range =
@@ -160,7 +170,7 @@ export function parseRdapIp(data: any, query: string): RdapInfo {
     nameservers: [],
     dnssec: null,
     networkRange: range,
-    source: 'RDAP via rdap.org',
+    source,
   };
 }
 
@@ -200,6 +210,18 @@ function sslState(notBefore: string, notAfter: string, now: Date): SslInfo['stat
   const days = daysUntil(notAfter, now);
   if (days !== null && days <= 30) return 'expiring-soon';
   return 'valid';
+}
+
+/** Recompute daysRemaining/state for a cached cert at read time — a
+ *  12h-old cache entry must not keep yesterday's day count. */
+export function refreshSslInfo(ssl: SslInfo, now: Date = new Date()): SslInfo {
+  if (!ssl || typeof ssl.notAfter !== 'string') return ssl;
+  const days = daysUntil(ssl.notAfter, now);
+  return {
+    ...ssl,
+    daysRemaining: days ?? ssl.daysRemaining,
+    state: typeof ssl.notBefore === 'string' ? sslState(ssl.notBefore, ssl.notAfter, now) : ssl.state,
+  };
 }
 
 /** Pick the most relevant certificate: currently-valid first, latest expiry wins. */
@@ -400,12 +422,25 @@ export function parseSpf(txtRecords: string[]): DnsSecurityItem {
   if (allTerms.length > 1) {
     return { status: 'warn', record, detail: 'SPF contains multiple "all" mechanisms — the record is invalid.', detailKey: 'spf-multiple-all' };
   }
-  if (allTerms.length === 1 && terms[terms.length - 1].toLowerCase() !== allTerms[0].toLowerCase()) {
-    return { status: 'warn', record, detail: 'SPF "all" mechanism is not the final term — receivers may ignore the rest.', detailKey: 'spf-all-not-last' };
+  // Modifiers (exp=/redirect=) may legally follow "all" (RFC 7208);
+  // a mechanism after "all" is dead text receivers ignore.
+  const allIndex = terms.findIndex((term) => /^[+\-~?]?all$/i.test(term));
+  if (allIndex >= 0 && terms.slice(allIndex + 1).some((term) => !/^[a-z][a-z0-9_-]*=/i.test(term))) {
+    return { status: 'warn', record, detail: 'SPF "all" mechanism is not the final mechanism — receivers may ignore the rest.', detailKey: 'spf-all-not-last' };
   }
   const all = allTerms[0]?.match(/^([+\-~?])?all$/i);
   if (!all) {
-    return { status: 'warn', record, detail: 'SPF present but no "all" mechanism at the end.', detailKey: 'spf-no-all' };
+    // redirect= is a legal terminator: evaluation continues at the target
+    // record, so no "all" is required here.
+    const redirect = terms.find((term) => /^redirect=/i.test(term));
+    if (redirect) {
+      return {
+        status: 'pass', record,
+        detail: `SPF present, redirects to ${redirect.slice('redirect='.length)} (redirect=) — the target record decides the final verdict.`,
+        detailKey: 'spf-pass', detailValue: redirect.toLowerCase(),
+      };
+    }
+    return { status: 'warn', record, detail: 'SPF present but no "all" mechanism or redirect= at the end.', detailKey: 'spf-no-all' };
   }
   const qualifier = all[1] || '+';
   if (qualifier === '+') {
@@ -426,12 +461,34 @@ export function parseSpf(txtRecords: string[]): DnsSecurityItem {
 }
 
 /** Basic RFC 7208 mechanism syntax: a record receivers permerror on must
- *  never read as a clean pass. Returns a human reason or null. */
+ *  never read as a clean pass. Returns a human reason or null.
+ *  Macros (%{...}, %%, %_, %-) in domain-specs are legal and validated. */
 function spfSyntaxError(terms: string[]): string | null {
-  const isDomain = (v: string) => {
-    const d = v.replace(/\.$/, '');
-    return d.length >= 3 && d.length <= 253 && d.includes('.') &&
-      d.split('.').every((l) => /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/i.test(l)) &&
+  const MACRO = /^%\{([slodipvhcrt])(\d*)(r)?([.\-+\/_=]*)\}/i;
+  // Replace legal macros with a placeholder label; null = bad macro syntax.
+  const expandMacros = (value: string): string | null => {
+    let out = '';
+    for (let i = 0; i < value.length;) {
+      if (value[i] !== '%') { out += value[i++]; continue; }
+      if (/^%[%_-]/.test(value.slice(i))) { out += 'x'; i += 2; continue; }
+      const m = value.slice(i).match(MACRO);
+      if (!m) return null;
+      out += 'x';
+      i += m[0].length;
+    }
+    return out;
+  };
+  const isDomainSpec = (value: string): boolean => {
+    if (!value) return false;
+    const hadMacro = value.includes('%');
+    const expanded = expandMacros(value);
+    if (expanded === null) return false;
+    const d = expanded.replace(/\.$/, '');
+    if (!d || d.length > 253) return false;
+    // A macro-only spec (exists:%{i}) is legal; a plain single label is not
+    // a usable domain for include/redirect purposes.
+    if (!d.includes('.')) return hadMacro && /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/i.test(d);
+    return d.split('.').every((l) => /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/i.test(l)) &&
       !/^\d+$/.test(d.split('.').pop() || '');
   };
   const cidr = (v: string, max: number) => {
@@ -440,7 +497,19 @@ function spfSyntaxError(terms: string[]): string | null {
     if (prefix !== undefined && (!/^\d+$/.test(prefix) || Number(prefix) > max)) return false;
     return addr;
   };
+  const seenModifiers = new Set<string>();
   for (const raw of terms) {
+    // Modifiers carry no qualifier; unknown modifiers are ignored per RFC.
+    const modifier = raw.match(/^([a-z][a-z0-9_-]*)=(.*)$/i);
+    if (modifier) {
+      const name = modifier[1].toLowerCase();
+      if (name === 'redirect' || name === 'exp') {
+        if (seenModifiers.has(name)) return `"${raw}" repeats the ${name}= modifier.`;
+        seenModifiers.add(name);
+        if (!isDomainSpec(modifier[2])) return `"${raw}" has no valid domain.`;
+      }
+      continue;
+    }
     const term = raw.replace(/^[+\-~?]/, '');
     const lower = term.toLowerCase();
     if (lower === 'all') continue;
@@ -458,18 +527,17 @@ function spfSyntaxError(terms: string[]): string | null {
     }
     const domainMech = lower.match(/^(include|exists):(.*)$/);
     if (domainMech) {
-      const domain = term.slice(domainMech[1].length + 1).split('/')[0];
-      if (!domain || !isDomain(domain)) return `"${raw}" has no valid domain.`;
+      const domain = term.slice(domainMech[1].length + 1);
+      if (!isDomainSpec(domain)) return `"${raw}" has no valid domain.`;
       continue;
     }
-    const hostMech = lower.match(/^(a|mx|ptr)(?::([^/]*))?(?:\/\d+)?(?:\/\/\d+)?$/);
+    const hostMech = term.match(/^(a|mx|ptr)(?::([^/]*))?(?:\/(\d+))?(?:\/\/(\d+))?$/i);
     if (hostMech) {
-      if (hostMech[2] !== undefined && !isDomain(hostMech[2])) return `"${raw}" has no valid domain.`;
-      continue;
-    }
-    const modifier = lower.match(/^(redirect|exp)=(.*)$/);
-    if (modifier) {
-      if (!isDomain(term.slice(modifier[1].length + 1))) return `"${raw}" has no valid domain.`;
+      if (hostMech[3] !== undefined && Number(hostMech[3]) > 32) return `"${raw}" has an invalid CIDR length.`;
+      if (hostMech[4] !== undefined && Number(hostMech[4]) > 128) return `"${raw}" has an invalid CIDR length.`;
+      if (hostMech[2] !== undefined && !isDomainSpec(hostMech[2])) {
+        return `"${raw}" has no valid domain.`;
+      }
       continue;
     }
     return `"${raw}" is not a recognised SPF mechanism.`;
@@ -519,6 +587,24 @@ export function parseDmarc(txtRecords: string[]): DnsSecurityItem {
       detailKey: 'dmarc-invalid-pct', detailValue: pctTags[0],
     };
   }
+  // sp= is the subdomain policy: weaker than p= leaves subdomains
+  // spoofable even when the apex enforces — never a clean pass.
+  const spTags = [...record.matchAll(/(?:^|;)\s*sp\s*=\s*([^;\s]+)/gi)].map((m) => m[1].toLowerCase());
+  if (spTags.length > 1 || (spTags.length === 1 && !['none', 'quarantine', 'reject'].includes(spTags[0]))) {
+    return {
+      status: 'warn', record,
+      detail: `DMARC sp=${spTags.join(', ')} is invalid — sp must be one of none, quarantine or reject.`,
+      detailKey: 'dmarc-invalid-sp', detailValue: spTags.join(', '),
+    };
+  }
+  const strength: Record<string, number> = { none: 0, quarantine: 1, reject: 2 };
+  if (spTags.length === 1 && strength[spTags[0]] < strength[policy]) {
+    return {
+      status: 'warn', record,
+      detail: `DMARC p=${policy} but sp=${spTags[0]} — subdomains get the weaker sp policy, so subdomain mail can still be spoofed.`,
+      detailKey: 'dmarc-sp-weaker', detailValue: `${policy} sp=${spTags[0]}`,
+    };
+  }
   if (policy === 'none') {
     return {
       status: 'warn',
@@ -552,6 +638,25 @@ export interface DkimRecordInfo {
   testingRecord: string | null;
 }
 
+/** Strict base64 shape: padding only as a 1–2 char suffix completing a
+ *  4-char quantum, core length % 4 != 1, and actually decodable. */
+export function isWellFormedBase64(value: string): boolean {
+  const v = String(value || '');
+  if (!v || !/^[A-Za-z0-9+/]+={0,2}$/.test(v)) return false;
+  const pad = v.endsWith('==') ? 2 : v.endsWith('=') ? 1 : 0;
+  const core = pad ? v.slice(0, -pad) : v;
+  if (core.length % 4 === 1) return false;
+  if (pad && (core.length + pad) % 4 !== 0) return false;
+  try {
+    const padded = core + '='.repeat((4 - (core.length % 4)) % 4);
+    if (typeof atob === 'function') atob(padded);
+    else Buffer.from(padded, 'base64');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function parseDkimRecordInfo(txtRecords: string[]): DkimRecordInfo {
   let testingRecord: string | null = null;
   for (const raw of txtRecords || []) {
@@ -563,10 +668,15 @@ export function parseDkimRecordInfo(txtRecords: string[]): DkimRecordInfo {
       const k = part.slice(0, eq).trim().toLowerCase();
       if (k && !(k in tags)) tags[k] = part.slice(eq + 1).trim();
     }
+    // v= is optional, but when present it must be DKIM1 — anything else
+    // is not a DKIM key record.
+    if (tags.v !== undefined && tags.v.toLowerCase() !== 'dkim1') continue;
     // FWS inside the base64 p= value is legal DKIM — strip whitespace.
-    // An empty p= is a revoked key, never a pass.
+    // An empty p= is a revoked key, never a pass. The value must be
+    // well-formed base64: alphabet + padding only at the end, a legal
+    // length (core % 4 != 1), and decodable.
     const key = (tags.p || '').replace(/\s+/g, '');
-    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(key) || key.replace(/=/g, '').length < 20) continue;
+    if (!isWellFormedBase64(key) || key.replace(/=/g, '').length < 20) continue;
     const flags = (tags.t || '').toLowerCase().split(':').map((f) => f.trim());
     if (flags.includes('y')) { testingRecord ??= t; continue; }
     return { record: t, testingRecord };
@@ -648,7 +758,7 @@ const stripDot = (v: string) => v.replace(/\.$/, '');
 const normNum = (v: string) => String(parseInt(v, 10));
 
 export function normalizeAnswerSet(answers: string[]): string {
-  return [
+  return JSON.stringify([
     ...new Set(
       answers.map((raw) => {
         const cleaned = String(raw || '').trim().replace(/"\s+"/g, '').replace(/^"|"$/g, '').replace(/\s+/g, ' ');
@@ -675,9 +785,22 @@ export function normalizeAnswerSet(answers: string[]): string {
         if (caa && /^(issue|issuewild|iodef|contactemail|contactphone)$/i.test(caa[2])) {
           return `${normNum(caa[1])} ${caa[2].toLowerCase()} ${stripDot(caa[3].replace(/^"|"$/g, '').toLowerCase())}`;
         }
-        // HTTPS/SVCB: priority target params…
-        if (tokens.length >= 2 && /^\d+$/.test(tokens[0]) && /^[a-z0-9_.-]+\.?$/i.test(tokens[1])) {
-          return [normNum(tokens[0]), stripDot(tokens[1].toLowerCase()), ...tokens.slice(2)].join(' ');
+        // HTTPS/SVCB: priority target SvcParams… — parameter ORDER is not
+        // meaningful, so sort svcparam tokens (key lowercased, quotes off).
+        if (tokens.length >= 2 && /^\d+$/.test(tokens[0]) &&
+            (/^[a-z0-9_.-]+\.?$/i.test(tokens[1]) || tokens[1] === '.')) {
+          const params = tokens.slice(2);
+          const isSvcParam = (t: string) =>
+            /^(mandatory|alpn|no-default-alpn|port|ipv4hint|ech|ipv6hint|dohpath|ohttp|tls-supported-groups|key\d+)(=.*)?$/i.test(t);
+          if (params.every(isSvcParam)) {
+            const normParams = params.map((t) => {
+              const eq = t.indexOf('=');
+              return eq < 0 ? t.toLowerCase()
+                : `${t.slice(0, eq).toLowerCase()}=${t.slice(eq + 1).replace(/^"|"$/g, '')}`;
+            }).sort();
+            return [normNum(tokens[0]), tokens[1] === '.' ? '.' : stripDot(tokens[1].toLowerCase()), ...normParams].join(' ');
+          }
+          return [normNum(tokens[0]), stripDot(tokens[1].toLowerCase()), ...params].join(' ');
         }
         if (/^[0-9a-f:.]+$/i.test(cleaned) && (cleaned.includes(':') || /^\d+\.\d+\.\d+\.\d+$/.test(cleaned))) {
           return normalizeIpAddress(cleaned);
@@ -691,7 +814,8 @@ export function normalizeAnswerSet(answers: string[]): string {
         return cleaned;
       }).filter(Boolean),
     ),
-  ].sort().join('|');
+  // JSON key: a '|' join collides (['a|b'] vs ['a','b']).
+  ].sort());
 }
 
 export interface PropagationSummary {
@@ -723,7 +847,7 @@ export function propagationSummary(results: PropagationResult[]): PropagationSum
   let majorityCount = 0;
   let tied = false;
   for (const [key, count] of counts) {
-    if (key === '') continue;
+    if (key === '[]') continue;
     if (count > majorityCount) {
       majorityKey = key;
       majorityCount = count;
@@ -734,20 +858,20 @@ export function propagationSummary(results: PropagationResult[]): PropagationSum
   }
   const responded = results.filter((r) => r.answers !== null).length;
   // All-empty answers mean "record not found anywhere", not 100% propagated.
-  const hasRecords = majorityKey !== '';
+  const hasRecords = majorityKey !== '' && majorityKey !== '[]';
   // A plurality (e.g. 2 of 4, or four different anycast answers at 1 each)
   // is not a majority and must never be presented as agreement.
   const hasMajority = hasRecords && majorityCount * 2 > responded;
   return {
     percent: responded === 0 || !hasRecords ? 0 : Math.round((majorityCount / responded) * 100),
-    majority: hasMajority ? majorityKey.split('|') : [],
+    majority: hasMajority ? JSON.parse(majorityKey) : [],
     matches: results.map(
       (r) => hasMajority && r.answers !== null && normalizeAnswerSet(r.answers) === majorityKey,
     ),
     responded,
     tied: tied && hasRecords,
     largestCount: hasRecords ? majorityCount : 0,
-    distinctCount: hasRecords ? [...counts.keys()].filter((k) => k !== '').length : 0,
+    distinctCount: hasRecords ? [...counts.keys()].filter((k) => k !== '[]').length : 0,
     hasRecords,
     hasMajority,
   };
@@ -881,9 +1005,14 @@ export function emailScore(input: {
     let spfFix: string | undefined = L('Add an SPF TXT record (v=spf1 ... -all).', 'SPF TXT রেকর্ড যোগ করুন (v=spf1 ... -all)।');
     if (input.spfRecord) {
       const parsed = parseSpf(input.spfRecord.split(' | '));
-      const qualifier = input.spfRecord.match(/(?:^|\s)([+\-~?])?all(?:\s|$)/i)?.[1] || '+';
+      // Never invent a qualifier: no "all" term means no +all verdict —
+      // redirect= is a legal terminator, anything else is incomplete.
+      const allMatch = input.spfRecord.match(/(?:^|\s)([+\-~?])?all(?:\s|$)/i);
+      const qualifier = allMatch ? (allMatch[1] || '+') : null;
+      const hasRedirect = /(?:^|\s)redirect=/i.test(input.spfRecord);
       if (parsed.status === 'pass' && qualifier === '-') { spfPoints = 25; spfFix = undefined; }
       else if (parsed.status === 'pass' && qualifier === '~') { spfPoints = 18; spfFix = L('SPF uses ~all (softfail); move to -all when senders are confirmed.', 'SPF-এ ~all (সফটফেইল) আছে; প্রেরক নিশ্চিত হলে -all করুন।'); }
+      else if (parsed.status === 'pass' && qualifier === null && hasRedirect) { spfPoints = 18; spfFix = L('SPF redirects to another record; its strictness depends on that target — verify it ends in -all.', 'SPF অন্য রেকর্ডে রিডাইরেক্ট করে; কঠোরতা সেই টার্গেটের উপর নির্ভর করে — সেটি -all দিয়ে শেষ কিনা যাচাই করুন।'); }
       else if (qualifier === '?') { spfPoints = 10; spfFix = L('SPF uses ?all (neutral); use -all or ~all.', 'SPF-এ ?all (নিরপেক্ষ) আছে; -all বা ~all ব্যবহার করুন।'); }
       else if (qualifier === '+') { spfPoints = 5; spfFix = L('SPF +all lets anyone send as you — remove it.', 'SPF +all থাকলে যে কেউ আপনার নামে মেইল পাঠাতে পারে — সরিয়ে ফেলুন।'); }
       else { spfPoints = 5; spfFix = L('SPF record is invalid or incomplete; keep one record ending in -all.', 'SPF রেকর্ডটি অবৈধ বা অসম্পূর্ণ; -all দিয়ে শেষ হওয়া একটি রেকর্ড রাখুন।'); }
@@ -901,7 +1030,7 @@ export function emailScore(input: {
     let dmarcFix: string | undefined = L('Add a DMARC record at _dmarc (v=DMARC1; p=none; then tighten).', '_dmarc-এ DMARC রেকর্ড যোগ করুন (v=DMARC1; p=none; তারপর কঠোর করুন)।');
     if (input.dmarcRecord) {
       const parsed = parseDmarc(input.dmarcRecord.split(' | '));
-      const policy = ['dmarc-pass', 'dmarc-none', 'dmarc-partial-pct'].includes(parsed.detailKey || '')
+      const policy = ['dmarc-pass', 'dmarc-none', 'dmarc-partial-pct', 'dmarc-sp-weaker'].includes(parsed.detailKey || '')
         ? input.dmarcRecord.match(/(?:^|;)\s*p\s*=\s*([a-z]+)/i)?.[1]?.toLowerCase()
         : undefined;
       const pctRaw = input.dmarcRecord.match(/(?:^|;)\s*pct\s*=\s*(\d{1,3})/i)?.[1];
@@ -910,6 +1039,10 @@ export function emailScore(input: {
       else if (policy === 'quarantine') { dmarcPoints = Math.round(20 * pct / 100); dmarcFix = pct < 100 ? L(`DMARC p=quarantine only applies to ${pct}% of mail (pct=${pct}); raise pct to 100, then p=reject.`, `DMARC p=quarantine শুধু ${pct}% মেইলে প্রযোজ্য (pct=${pct}); pct 100 করে p=reject করুন।`) : L('DMARC p=quarantine is good; p=reject is strongest.', 'DMARC p=quarantine ভালো; p=reject সবচেয়ে শক্তিশালী।'); }
       else if (policy === 'none') { dmarcPoints = 10; dmarcFix = L('DMARC p=none only monitors; move to quarantine/reject.', 'DMARC p=none শুধু পর্যবেক্ষণ করে; quarantine/reject-এ যান।'); }
       else { dmarcPoints = 5; dmarcFix = L('DMARC record is invalid or incomplete; keep one record with p=quarantine or p=reject.', 'DMARC রেকর্ডটি অবৈধ বা অসম্পূর্ণ; p=quarantine বা p=reject সহ একটি রেকর্ড রাখুন।'); }
+      if (parsed.detailKey === 'dmarc-sp-weaker') {
+        dmarcPoints = Math.min(dmarcPoints, 15);
+        dmarcFix = L('DMARC sp= is weaker than p= — subdomains are not protected. Set sp= to match p=.', 'DMARC sp=, p=-এর চেয়ে দুর্বল — সাবডোমেইন সুরক্ষিত নয়। sp= কে p=-এর সমান করুন।');
+      }
     }
     dmarcPointsTotal = dmarcPoints;
     items.push({ label: 'DMARC', points: dmarcPoints, max: 25, fix: dmarcFix });
@@ -1019,7 +1152,8 @@ export function parseSearchHistory(raw: string | null): HistoryEntry[] {
 /** Quote a CSV cell and neutralise spreadsheet formula injection. */
 export function csvCell(value: unknown): string {
   let v = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  // Leading whitespace does not disarm a formula in every spreadsheet.
+  if (/^\s*[=+\-@\t\r]/.test(v)) v = `'${v}`;
   return `"${v.replace(/"/g, '""')}"`;
 }
 
@@ -1027,22 +1161,11 @@ export function csvCell(value: unknown): string {
 export function isPrivateIpAddress(ip: string): boolean {
   const v = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!v) return false;
-  const normalized = normalizeIpAddress(v);
-  if (normalized !== v && normalized.includes('.')) return isPrivateIpAddress(normalized);
   if (v.endsWith('.local')) return true;
-  if (v === '::1' || v === '::') return true;
-  if (/^fe[89ab][0-9a-f]:/.test(v)) return true; // link-local fe80::/10
-  if (/^f[cd][0-9a-f]{2}:/.test(v)) return true; // unique-local fc00::/7
-  const m = v.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (!m) return false;
-  const [a, b] = [Number(m[1]), Number(m[2])];
-  return (
-    a === 10 || a === 127 || a === 0 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 169 && b === 254) ||
-    (a === 100 && b >= 64 && b <= 127) // CGNAT 100.64.0.0/10
-  );
+  // Numeric-group classification handles expanded IPv6 forms
+  // (fd00:0000:… / fe80:0000:…) that prefix regexes miss.
+  return ['private', 'loopback', 'link-local', 'cgnat', 'unspecified']
+    .includes(classifyIpAddress(v));
 }
 
 /* ---------- Input sanitising / validation ---------- */
@@ -1379,11 +1502,10 @@ export type IpClass =
 
 export function classifyIpAddress(ip: string): IpClass {
   const v = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  if (v === '::' || v === '0.0.0.0') return 'unspecified';
-  if (v === '::1') return 'loopback';
   const normalized = normalizeIpAddress(v);
   const v4 = normalized.includes('.') && !normalized.includes(':') ? normalized : null;
   if (v4) {
+    if (v4 === '0.0.0.0') return 'unspecified';
     const [a, b, c] = v4.split('.').map(Number);
     if (a === 127) return 'loopback';
     if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) return 'private';
@@ -1396,12 +1518,24 @@ export function classifyIpAddress(ip: string): IpClass {
     if (a === 0 || a >= 240 || (a === 192 && b === 0) || (a === 192 && b === 88 && c === 99)) return 'reserved';
     return 'public';
   }
-  if (v.includes(':')) {
-    if (/^fe[89ab][0-9a-f]*:/.test(v)) return 'link-local';
-    if (/^f[cd][0-9a-f]{2}:/.test(v)) return 'private';
-    if (/^2001:db8:/.test(v)) return 'documentation';
-    if (/^ff[0-9a-f]{2}:/.test(v)) return 'multicast';
-    if (/^2001:(0*1|0*2|0*10|0*20):/.test(v) || v.startsWith('100::') || v.startsWith('64:ff9b:')) return 'reserved';
+  if (v.includes(':') && isValidIpv6(v)) {
+    const g = expandIpv6(v);
+    if (!g) return 'reserved';
+    if (g.every((n) => n === 0)) return 'unspecified';
+    if (g.slice(0, 7).every((n) => n === 0) && g[7] === 1) return 'loopback';
+    if ((g[0] & 0xffc0) === 0xfe80) return 'link-local';       // fe80::/10
+    if ((g[0] & 0xfe00) === 0xfc00) return 'private';          // fc00::/7
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return 'documentation';
+    if (g[0] === 0x3fff && (g[1] & 0xf000) === 0) return 'documentation'; // 3fff::/20
+    if (g[0] === 0x5f00) return 'reserved'; // SRv6 SIDs 5f00::/16
+    if ((g[0] & 0xff00) === 0xff00) return 'multicast';        // ff00::/8
+    if (g[0] === 0x0100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return 'reserved'; // 100::/64 discard
+    if (g[0] === 0x0064 && g[1] === 0xff9b) return 'reserved'; // NAT64 64:ff9b::/96 + local-use /48
+    if (g[0] === 0x2001 && (g[1] <= 0x0002 || g[1] === 0x0010 ||
+        (g[1] & 0xfff0) === 0x0020)) return 'reserved';        // Teredo/benchmark/AMT/ORCHIDv2 specials
+    if (g[0] === 0x2002) return 'public';                       // 6to4 (global)
+    // Global unicast is 2000::/3; anything else unassigned/reserved.
+    if ((g[0] & 0xe000) !== 0x2000) return 'reserved';
     return 'public';
   }
   return 'reserved';
@@ -1602,10 +1736,11 @@ const ASN_TYPE_LABELS: Record<AsnTypeName, string> = {
 };
 
 export function parseAsnNumber(asn: unknown): number | null {
-  if (typeof asn === 'number' && Number.isFinite(asn) && asn > 0) return Math.trunc(asn);
+  const valid = (n: number) => Number.isInteger(n) && n >= 1 && n <= 4294967295 ? n : null;
+  if (typeof asn === 'number') return valid(asn);
   if (typeof asn === 'string') {
     const m = asn.trim().match(/^(?:AS)?(\d+)$/i);
-    if (m) return Number(m[1]);
+    if (m) return valid(Number(m[1]));
   }
   return null;
 }

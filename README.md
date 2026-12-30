@@ -60,7 +60,7 @@ CheckHost is a client-side network intelligence dashboard for developers, sysadm
 
 ### Requirements
 
-- Node.js 20 or newer
+- Node.js 22.18 or newer
 - npm 10 or newer
 
 ```bash
@@ -110,6 +110,8 @@ Honest limits: the DNS Lab runs in the browser, so it cannot do AXFR zone transf
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 
 ## Changelog
+
+- **v2.5.0** — Build/perf pass: CI now runs Node 22 (tests import `.ts` sources directly, which needs ≥22.18 — Node 20 could not run them); `tsconfig` scoped to `src` + `vite.config.ts` so the typecheck no longer scans `dist`/`docs`/`tests`/legacy files; React runtime (`react` + `react-dom` + `scheduler`) split into its own cacheable `vendor` chunk via function-form `manualChunks` (the old object form left `react-dom` in the main bundle); service worker update race fixed — the previous release's cache is kept on activate so a still-open old page can still load its lazy chunks after an update, `waitUntil` is registered synchronously in stale-while-revalidate so cache writes cannot be lost, precache is shell + main/vendor/CSS only (lazy chunks runtime-cache on first use), the shell is no longer fetched twice at install, and the cache is bumped to `checkhost-v2.5.0-shell`; tests derive the expected version from `package.json` instead of hardcoding it. Also: full audit fixes — private-IP domain leak/probe blocked, CT cache poisoning, DoH rcode/TC honesty, SPF macro/redirect + DKIM validation, expanded-IPv6 classification, RDAP identity/source, stale day-counts, DoH dedupe+45s cache + resolver health-skip + geo hedge (far fewer requests per lookup), response size caps, export escaping; UI: dark-mode contrast, desktop sidebar scroll, Ctrl+K palette trap/scroll, Settings trap + live map-style, map touch/wheel cooperative gestures, IPv6 chip wrap, single h1, BN error localization.
 
 - **v2.4.4** — PC fix pass: real Settings panel, Ctrl+K command palette, Refresh re-runs active lookup, map scroll-wheel no longer hijacks page, DoH fallback everywhere, CT cache shared (SSL/subdomain/bulk), currency/calling-code fallback by country, WHOIS country parsing, security ASN-type signals (heuristic labelled, no fake VPN verdict), geo race + 5-min result cache, bulk-lite + real cancel, clipboard fallback + toasts, flag SVG on Windows, propagation/speed-race honesty, DKIM-missing softened. New: Watchlist (expiry/SSL recheck), full report export (Markdown/CSV/copy), Subnet/CIDR calculator (IPv4+IPv6). SEO/meta unchanged by owner decision. Tests 107 → 139.
 

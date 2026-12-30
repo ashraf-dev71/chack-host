@@ -191,3 +191,30 @@ export function displayDomain(domain: string): string {
     .map((label) => (label.toLowerCase().startsWith('xn--') ? decodePunycodeLabel(label.toLowerCase()) : label))
     .join('.');
 }
+
+/** Localize a raw service/provider error. Bangla mode must never surface a
+ *  raw English provider message; English keeps a concise version of it. */
+export function localizeRawError(lang: Lang, raw: unknown, fallbackEn: string, fallbackBn: string): string {
+  const msg = raw instanceof Error ? raw.message : typeof raw === 'string' ? raw : '';
+  if (lang !== 'bn') {
+    const clean = msg.trim();
+    return clean ? (clean.length > 160 ? `${clean.slice(0, 157)}…` : clean) : fallbackEn;
+  }
+  if (/nxdomain|does not resolve|unable to resolve|no a\/aaaa|not found/i.test(msg)) {
+    return 'খুঁজে পাওয়া যায়নি — নামটি ভুল হতে পারে বা কোনো রেকর্ড নেই (NXDOMAIN)।';
+  }
+  if (/invalid|verify the ip or domain|malformed/i.test(msg)) {
+    return 'সঠিক IP বা ডোমেইন নয়। বানান দেখে আবার চেষ্টা করুন।';
+  }
+  if (/rate.?limit|too many|429/i.test(msg)) {
+    return 'অনেক বেশি অনুরোধ হয়ে গেছে — কিছুক্ষণ অপেক্ষা করে আবার চেষ্টা করুন।';
+  }
+  if (/timeout|timed out|abort/i.test(msg)) {
+    return 'সময় শেষ হয়ে গেছে — কানেকশন দেখে আবার চেষ্টা করুন।';
+  }
+  if (/network|connection|fetch|unreachable|offline|dns/i.test(msg)) {
+    return 'নেটওয়ার্ক সংযোগে সমস্যা হয়েছে। কানেকশন দেখে আবার চেষ্টা করুন।';
+  }
+  return fallbackBn;
+}
+

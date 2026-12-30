@@ -2,8 +2,8 @@
    Honesty rules: unknown never counts as pass; a takeover "risk" is never
    a definite verdict; DNSSEC "validated" needs AD flag + DS/DNSKEY. */
 import {
-  isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet, normalizeTxtRecord,
-  sanitizeInput,
+  classifyIpAddress, isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet,
+  normalizeTxtRecord, sanitizeInput,
 } from './proLogic.ts';
 
 export { propagationSummary, propagationHeadline, propagationVerdict } from './proLogic.ts';
@@ -88,7 +88,10 @@ export function parseDohResponse(
   const rcode = data.Status;
   let status: DohStatus;
   let error: string | undefined;
-  if (rcode === 3) status = 'nxdomain';
+  if (data.TC === true) {
+    // Truncated answer set is incomplete — unknown, never a full verdict.
+    status = 'error'; error = 'DNS answer truncated (TC flag) — status unknown.';
+  } else if (rcode === 3) status = 'nxdomain';
   else if (rcode !== 0) { status = 'error'; error = `DNS ${rcodeName(rcode)} (status ${rcode}).`; }
   else status = answers.length > 0 ? 'ok' : 'nodata';
   return {
@@ -558,12 +561,16 @@ export function fcrdnsVerdict(
   ip: string,
   ptrHosts: string[] | null,
   forwardIps: string[] | null,
+  /** false = some forward lookup failed / was not checked. A match still
+   *  proves FCrDNS; no match is then unknown, never mismatch. */
+  forwardComplete = true,
 ): FcrdnsVerdict {
   if (ptrHosts === null) return 'unknown';
   if (ptrHosts.length === 0) return 'no-ptr';
   if (forwardIps === null) return 'unknown';
   const target = normalizeIpAddress(ip);
-  return forwardIps.some((f) => normalizeIpAddress(f) === target) ? 'match' : 'mismatch';
+  if (forwardIps.some((f) => normalizeIpAddress(f) === target)) return 'match';
+  return forwardComplete ? 'mismatch' : 'unknown';
 }
 
 /* ---------------- Speed race math ---------------- */
@@ -800,12 +807,9 @@ export function isBlockedResolverHost(hostname: string): boolean {
     return true;
   }
   if (host.includes(':')) {
-    if (host === '::' || host === '::1') return true;
-    if (/^fe[89ab][0-9a-f]*:/.test(host)) return true;  // link-local
-    if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;   // unique-local
-    if (/^2001:db8:/.test(host)) return true;           // documentation
-    if (/^64:ff9b:/.test(host)) return true;            // NAT64 embedding
-    return false;
+    // Numeric-group classification: expanded forms (2001:0db8:0000:…)
+    // must not slip past prefix regexes. Only public unicast is allowed.
+    return classifyIpAddress(host) !== 'public';
   }
   const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
   if (v4) {

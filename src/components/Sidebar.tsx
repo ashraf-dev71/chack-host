@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
 import { Logo } from './Logo';
-import { showToast } from './copyText';
+import { preferredScrollBehavior, showToast, useDialogA11y } from './copyText';
 import type { ThemeChoice } from './Navbar';
 
 export const NAV_TARGETS = [
@@ -36,6 +36,9 @@ export function applyReducedMotion(choice: ReducedMotionChoice): void {
   const reduce = choice === 'reduce' ||
     (choice === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   document.documentElement.classList.toggle('reduce-motion', reduce);
+  // 'full' explicitly overrides the OS preference (CSS gates its
+  // prefers-reduced-motion rules behind html:not(.motion-full)).
+  document.documentElement.classList.toggle('motion-full', choice === 'full');
 }
 
 interface SidebarProps {
@@ -126,7 +129,7 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
     if (id === 'dns' && !hasDns) {
       showToast(dnsReason, { kind: 'info' });
       if (route === 'dns-lab') { onOpenSection?.('dashboard'); return; }
-      document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById('dashboard')?.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
       window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
       return;
     }
@@ -134,10 +137,10 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
     setActive(id);
     const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
       return;
     }
-    document.getElementById('dashboard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('dashboard')?.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
     window.setTimeout(() => document.getElementById('ip-search-input')?.focus(), 350);
   };
 
@@ -157,6 +160,7 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
               type="button"
               onClick={() => go(id)}
               aria-current={active === id ? 'true' : undefined}
+              aria-label={isDisabled(id) ? `${label} — ${dnsReason}` : label}
               aria-disabled={isDisabled(id) || undefined}
               title={isDisabled(id) ? `${label} — ${dnsReason}` : label}
               className={`sidebar-item ${active === id ? 'sidebar-item-active' : ''} ${isDisabled(id) ? 'sidebar-item-disabled' : ''}`}
@@ -251,20 +255,10 @@ export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClos
   const [motion, setMotion] = useState<ReducedMotionChoice>(() =>
     readSetting(SETTINGS_KEYS.reducedMotion, ['system', 'reduce', 'full'], 'system'));
   const closeRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const pressTarget = useRef<EventTarget | null>(null);
-
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
-    };
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('keydown', onKey, true);
-      if (opener && document.contains(opener)) opener.focus();
-    };
-  }, [onClose]);
+  // Focus trap + body scroll lock + focus return + global Escape.
+  useDialogA11y(true, panelRef, closeRef, onClose);
 
   const saved = () => showToast(L('Setting saved', 'সেটিং সেভ হয়েছে'));
   const persist = (key: string, value: string) => {
@@ -282,8 +276,8 @@ export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClos
         pressTarget.current = null;
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label={t(lang, 'settings')} className="settings-panel">
-        <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+      <div ref={panelRef} role="dialog" aria-modal="true" aria-label={t(lang, 'settings')} className="settings-panel">
+        <div className="settings-header flex items-center justify-between gap-3 border-b border-slate-100">
           <h2 className="flex items-center gap-2 text-base font-bold text-slate-900">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-violet-50 text-violet-700 border border-violet-100">
               <Settings2 className="h-4 w-4" aria-hidden="true" />
@@ -374,6 +368,8 @@ export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClos
                 const v = e.target.value as MapStyle;
                 setMapStyle(v);
                 persist(SETTINGS_KEYS.mapStyle, v);
+                // Live-apply to an already-mounted map (no reload needed).
+                window.dispatchEvent(new CustomEvent('checkhost:map-style', { detail: v }));
               }}
             >
               <option value="osm">OpenStreetMap</option>

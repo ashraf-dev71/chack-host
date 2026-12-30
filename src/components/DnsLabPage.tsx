@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ArrowLeft, Check, Copy, FlaskConical, Gauge, Globe2, MailCheck, Network,
   Printer, Radio, RefreshCw, ShieldCheck, Trash2, X, Zap, Camera,
-  AlertTriangle, Braces, Terminal,
+  AlertTriangle, Braces, Terminal, ArrowRight,
 } from 'lucide-react';
 import { sanitizeInput, propagationHeadline } from '../services/proLogic';
 import {
@@ -15,7 +15,7 @@ import {
   fetchDnsLab, fetchPropagationDetailed, fetchReverse, fetchCustomResolver,
   type DnsLabResult,
 } from '../services/dnsLabService';
-import { copyText } from './copyText';
+import { copyText, preferredScrollBehavior, showToast } from './copyText';
 
 /* DNS Lab — dedicated page, English only (user instruction).
    The rest of the site keeps its language toggle untouched. */
@@ -181,14 +181,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   const [tab, setTab] = useState<TabId>('records');
   const [typeFilter, setTypeFilter] = useState<string>('ALL');
   const [copiedKey, setCopiedKey] = useState('');
-  const [toast, setToast] = useState('');
-  const toastTimerRef = useRef<number | undefined>(undefined);
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 2600);
-  }, []);
-  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
   const [rawModal, setRawModal] = useState<{ title: string; json: string } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [snapshots, setSnapshots] = useState<DnsSnapshot[]>(() => {
@@ -253,7 +245,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         const el = document.getElementById('dns-lab-domain') as HTMLInputElement | null;
-        el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el?.scrollIntoView({ block: 'center', behavior: preferredScrollBehavior() });
         el?.focus();
         el?.select();
       }
@@ -268,9 +260,9 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
     if (!strip || !btn) return;
     const left = btn.offsetLeft - strip.offsetLeft;
     const right = left + btn.offsetWidth;
-    if (left < strip.scrollLeft) strip.scrollTo({ left: Math.max(0, left - 8), behavior: 'smooth' });
+    if (left < strip.scrollLeft) strip.scrollTo({ left: Math.max(0, left - 8), behavior: preferredScrollBehavior() });
     else if (right > strip.scrollLeft + strip.clientWidth) {
-      strip.scrollTo({ left: right - strip.clientWidth + 8, behavior: 'smooth' });
+      strip.scrollTo({ left: right - strip.clientWidth + 8, behavior: preferredScrollBehavior() });
     }
   }, [tab, result]);
   useEffect(() => {
@@ -548,7 +540,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               id="dns-lab-domain"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Domain, e.g. google.com"
+              placeholder="Domain, e.g. google.com" enterKeyHint="search"
               autoCapitalize="none" autoCorrect="off" spellCheck={false}
               className="flex-1 min-w-0 min-h-11 px-4 rounded-xl border border-slate-200 bg-white text-slate-900 text-base outline-none focus:border-violet-400"
             />
@@ -621,7 +613,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
       {result && (
         <>
           <div className="print-only">
-            <h1>CheckHost DNS Lab Report — {result.domain}</h1>
+            <h2 className="text-xl font-extrabold">CheckHost DNS Lab Report — {result.domain}</h2>
             <p>Generated: {new Date(result.fetchedAt).toLocaleString()}</p>
           </div>
 
@@ -954,7 +946,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                       <ul className="mt-2 space-y-2">
                         {result.dangling.map((d, i) => (
                           <li key={i} className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-                            <span className="font-mono text-xs break-all">{d.host} → {d.target}</span>{' '}
+                            <span className="font-mono text-xs break-all inline-flex flex-wrap items-center gap-1">{d.host}<ArrowRight className="h-3 w-3 shrink-0" aria-hidden="true" />{d.target}</span>{' '}
                             {statusBadge(d.risk)}
                             {d.service && <Badge tone="purple">{d.service}</Badge>}
                             <p className="text-xs mt-1">{d.detail}</p>
@@ -1116,13 +1108,13 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                   <label className="text-xs font-bold text-slate-600" htmlFor="prop-type">Record type</label>
                   <select id="prop-type" value={propType}
                     onChange={(e) => { propSeqRef.current++; setPropType(e.target.value); }}
-                    className="min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-mono text-sm">
+                    className="min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-mono text-base sm:text-sm">
                     {['A', 'AAAA', 'MX', 'NS', 'TXT', 'CNAME', 'CAA'].map((t) => (
                       <option key={t} value={t}>{t}</option>
                     ))}
                   </select>
                   <button type="button" onClick={() => void rerunPropagation()} disabled={propLoading}
-                    className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-50">
+                    className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-70">
                     {propLoading ? 'Checking…' : 'Re-check'}
                   </button>
                   <Badge tone={propagation.hasMajority && propagation.percent === 100 ? 'green' : 'amber'}>
@@ -1198,7 +1190,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 </p>
                 <div className="no-print mt-3 flex flex-wrap gap-2">
                   <button type="button" onClick={saveSnapshot} disabled={!!snapshotBlockedReason}
-                    className={`${ghostBtn} disabled:opacity-50 disabled:cursor-not-allowed`}>
+                    className={`${ghostBtn} disabled:opacity-70 disabled:cursor-not-allowed`}>
                     <Camera className="h-4 w-4" /> Save snapshot of this result
                   </button>
                   {snapshotBlockedReason && (
@@ -1273,11 +1265,11 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 }}>
                 <label className="sr-only" htmlFor="reverse-ip">IP address</label>
                 <input id="reverse-ip" value={manualIp} onChange={(e) => setManualIp(e.target.value)}
-                  placeholder="Check any IP, e.g. 8.8.8.8"
+                  placeholder="Check any IP, e.g. 8.8.8.8" enterKeyHint="search"
                   autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  className="flex-1 min-w-0 min-h-11 px-4 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-violet-400" />
+                  className="flex-1 min-w-0 min-h-11 px-4 rounded-xl border border-slate-200 bg-white text-slate-900 text-base outline-none focus:border-violet-400" />
                 <button type="submit" disabled={reverseLoading}
-                  className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-50">
+                  className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-70">
                   {reverseLoading ? 'Checking…' : 'Check PTR'}
                 </button>
               </form>
@@ -1296,7 +1288,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                       </span>
                     </div>
                     <p className="text-xs font-mono text-slate-600 mt-1 break-all">
-                      {row.ptrName || '—'} → {row.ptrHosts === null ? 'unknown'
+                      {row.ptrName || '—'} <ArrowRight className="inline h-3 w-3" aria-hidden="true" /> {row.ptrHosts === null ? 'unknown'
                         : row.ptrHosts.length ? row.ptrHosts.join(', ') : '(none)'}
                     </p>
                     {row.forwardIps && row.forwardIps.length > 0 && (
@@ -1328,19 +1320,19 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 <input id="custom-url" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)}
                   placeholder="https://dns.google/resolve"
                   autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 font-mono text-sm outline-none focus:border-violet-400" />
+                  enterKeyHint="go" className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 font-mono text-base sm:text-sm outline-none focus:border-violet-400" />
                 <label className="sr-only" htmlFor="custom-name">Domain to query</label>
                 <input id="custom-name" value={customName} onChange={(e) => setCustomName(e.target.value)}
                   placeholder={result.domain}
                   autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 outline-none focus:border-violet-400" />
+                  enterKeyHint="go" className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 text-base outline-none focus:border-violet-400" />
                 <label className="sr-only" htmlFor="custom-type">Record type</label>
                 <select id="custom-type" value={customType} onChange={(e) => setCustomType(e.target.value)}
-                  className="min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-mono text-sm">
+                  className="min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-mono text-base sm:text-sm">
                   {DNS_RECORD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 </select>
                 <button type="button" onClick={() => void runCustom()} disabled={customLoading}
-                  className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-50">
+                  className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-70">
                   {customLoading ? 'Querying…' : 'Query'}
                 </button>
               </div>
@@ -1394,7 +1386,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 {statusBadge(manualReverse.verdict)}
               </p>
               <p className="text-xs font-mono text-slate-600 mt-1 break-all">
-                {manualReverse.ptrName} → {manualReverse.ptrHosts?.join(', ') || '(none)'}
+                {manualReverse.ptrName} <ArrowRight className="inline h-3 w-3" aria-hidden="true" /> {manualReverse.ptrHosts?.join(', ') || '(none)'}
               </p>
             </div>
           )}
@@ -1429,13 +1421,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               <pre className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] max-w-full">{rawModal.json}</pre>
             </div>
           </div>
-        </div>
-      )}
-      {toast && (
-        <div role="status" aria-live="polite"
-          className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
-          <Check className="h-4 w-4 text-emerald-400 shrink-0" />
-          <span className="break-words">{toast}</span>
         </div>
       )}
     </main>

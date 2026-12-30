@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check } from 'lucide-react';
+import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check, ArrowRight } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
 import { SearchHistoryItem } from '../types';
 import { copyWithToast } from './copyText';
@@ -122,7 +122,8 @@ export function SearchHeader({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
-            className="w-full min-w-0 pl-10 sm:pl-11 pr-11 py-3 bg-transparent text-slate-800 placeholder-slate-400 text-sm sm:text-base rounded-[10px] border border-transparent focus:border-violet-400 focus:ring-2 focus:ring-violet-500/20 outline-none transition-all font-mono"
+            enterKeyHint="search"
+            className="w-full min-w-0 pl-10 sm:pl-11 pr-11 py-3 bg-transparent text-slate-800 placeholder-slate-400 text-base rounded-[10px] border border-transparent focus:border-violet-400 focus:ring-2 focus:ring-violet-500/20 outline-none transition-all font-mono"
           />
           {inputVal && (
             <button
@@ -158,7 +159,7 @@ export function SearchHeader({
             ) : (
               <Sparkles className="h-4 w-4 text-white" />
             )}
-            <span>{t(lang, 'lookup')} →</span>
+            <span className="inline-flex items-center gap-1.5">{t(lang, 'lookup')}<ArrowRight className="h-4 w-4" aria-hidden="true" /></span>
           </button>
 
           {currentQuery && !failedQuery && (

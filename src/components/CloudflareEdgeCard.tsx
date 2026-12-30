@@ -65,7 +65,7 @@ export function CloudflareEdgeCard({
           id="retest-latency-btn"
           onClick={onRetest}
           disabled={isRetesting}
-          className="inline-flex min-h-10 items-center gap-1.5 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 disabled:opacity-50"
+          className="inline-flex min-h-10 items-center gap-1.5 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 disabled:opacity-70"
           title={L('Retest ping to edge nodes', 'edge নোডে পিং আবার পরীক্ষা')}
         >
           <RefreshCw className={`h-3.5 w-3.5 text-blue-600 ${isRetesting ? 'animate-spin' : ''}`} />

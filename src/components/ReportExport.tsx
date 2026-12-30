@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Check,
   ClipboardCopy,
@@ -7,6 +7,7 @@ import {
   FileText,
 } from 'lucide-react';
 import { pick, type Lang } from '../i18n';
+import { showToast } from './copyText';
 import type { IPDetails, RdapInfo, SslInfo } from '../types';
 import {
   buildCsvReport,
@@ -71,16 +72,8 @@ function download(filename: string, content: string, mime: string): boolean {
 export default function ReportExport({ details, lang = 'en' }: ReportExportProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [doneKey, setDoneKey] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
 
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
-  };
 
   const markDone = (key: string) => {
     setDoneKey(key);
@@ -154,10 +147,10 @@ export default function ReportExport({ details, lang = 'en' }: ReportExportProps
   };
 
   const btnBase =
-    'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-bold shadow-sm transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 sm:flex-none';
+    'inline-flex flex-1 items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-bold shadow-sm transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-70 sm:flex-none';
 
   return (
-    <section className="no-print relative rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
+    <section className="no-print relative rounded-2xl bg-white border border-slate-200/90 shadow-sm p-4 sm:p-5">
       <div className="flex items-start gap-3">
         <span className="btn-gradient grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white shadow-sm">
           <FileDown className="h-5 w-5" aria-hidden />
@@ -228,15 +221,6 @@ export default function ReportExport({ details, lang = 'en' }: ReportExportProps
         </button>
       </div>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-4 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-center text-xs font-bold text-white shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
     </section>
   );
 }

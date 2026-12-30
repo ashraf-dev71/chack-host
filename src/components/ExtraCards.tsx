@@ -4,41 +4,19 @@ import {
   Network, Radio, ShieldAlert,
 } from 'lucide-react';
 import type { IPDetails } from '../types';
-import { pick, t, type Lang } from '../i18n';
+import { localizeRawError, pick, t, type Lang } from '../i18n';
 import { csvCell, emailScore, scoreRingPercent, isPrivateIpAddress, normalizeIpAddress, parseBulkInput, propagationSummary, propagationHeadline, type PropagationResult } from '../services/proLogic';
 import { fetchPropagation, fetchRdap, fetchSslInfo, fetchSubdomains, fetchVisitorIps } from '../services/proService';
 import { fetchBulkLite, fetchIPDetails, resolveDomainToIP, resolveReverseDNS, sanitizeInput } from '../services/ipService';
-import { copyText } from './copyText';
+import { copyText, showToast } from './copyText';
 
 const card = 'rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6';
 const h2 = 'text-base font-bold text-slate-900 flex items-center gap-2';
 const btn =
-  'inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0';
+  'inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer shrink-0';
 const ghostBtn =
   'px-3 min-h-10 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 transition-colors cursor-pointer inline-flex items-center gap-1.5';
 
-/* Small local toast for copy/export feedback (no global toast system). */
-function LocalToast({ message }: { message: string }) {
-  if (!message) return null;
-  return (
-    <div role="status" aria-live="polite"
-      className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
-      <Check className="h-4 w-4 text-emerald-400 shrink-0" />
-      <span className="break-words">{message}</span>
-    </div>
-  );
-}
-function useToast() {
-  const [toast, setToast] = useState('');
-  const timer = useRef<number | undefined>(undefined);
-  const show = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setToast(''), 2600);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  return { toast, show };
-}
 
 /* In-flight dedupe so auto-run on domain lookup (incl. remount/StrictMode
    double effects and returning from DNS Lab) never fires duplicate calls. */
@@ -63,7 +41,9 @@ function ErrorNote({ message }: { message: string }) {
 function CountUp({ value }: { value: number }) {
   const [shown, setShown] = useState(value);
   useEffect(() => {
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (document.documentElement.classList.contains('reduce-motion') ||
+      (!document.documentElement.classList.contains('motion-full') &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)) {
       setShown(value);
       return;
     }
@@ -138,7 +118,7 @@ export function PropagationCard({ domain, lang, onSummary }: {
         <select
           value={type}
           onChange={(e) => { runSeq.current++; setType(e.target.value); setResults(null); setError(null); setLoading(false); }}
-          className="px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-mono bg-white text-slate-800"
+          className="px-3 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono bg-white text-slate-800"
           aria-label={pick(lang, 'Record type', 'রেকর্ডের ধরন')}
         >
           {['A', 'AAAA', 'MX', 'NS', 'TXT', 'CNAME', 'CAA'].map((x) => (
@@ -168,7 +148,7 @@ export function PropagationCard({ domain, lang, onSummary }: {
             <div key={r.resolver} className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-start justify-between gap-2">
               <span className="text-xs font-bold text-slate-800 w-20 sm:w-24 shrink-0">{r.resolver}</span>
               <span className="flex-1 min-w-0 text-xs font-mono text-slate-700 break-words [overflow-wrap:anywhere]">
-                {r.answers === null ? `${pick(lang, 'Error', 'ত্রুটি')}: ${r.error || pick(lang, 'failed', 'ব্যর্থ')}` : r.answers.length ? r.answers.join(', ') : pick(lang, '(no records)', '(কোনো রেকর্ড নেই)')}
+                {r.answers === null ? `${pick(lang, 'Error', 'ত্রুটি')}: ${r.error ? localizeRawError(lang, r.error, 'failed', 'ব্যর্থ') : pick(lang, 'failed', 'ব্যর্থ')}` : r.answers.length ? r.answers.join(', ') : pick(lang, '(no records)', '(কোনো রেকর্ড নেই)')}
               </span>
               {r.answers !== null && (
                 <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${summary!.hasMajority && summary!.matches[i] ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
@@ -195,7 +175,6 @@ export function SubdomainCard({ domain, lang, onSelect }: {
   const [showAll, setShowAll] = useState(false);
   const [copied, setCopied] = useState(false);
   const [copiedSub, setCopiedSub] = useState('');
-  const { toast, show: showToast } = useToast();
   const runSeq = useRef(0);
   const autoKeyRef = useRef('');
 
@@ -301,7 +280,6 @@ export function SubdomainCard({ domain, lang, onSelect }: {
             : `${t(lang, 'showAll')} (${subs.length})`}
         </button>
       )}
-      <LocalToast message={toast} />
     </section>
   );
 }
@@ -654,7 +632,6 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
   // Restored from sessionStorage so returning from DNS Lab keeps inputs+results.
   const [initialBulk] = useState(loadBulkState);
   const [text, setText] = useState(initialBulk.text);
-  const { toast, show: showToast } = useToast();
   const [emptyHint, setEmptyHint] = useState(false);
   // Count unique hosts (canonical dedupe), not raw lines, so duplicates
   // of one host do not inflate the "skipped" notice.
@@ -705,7 +682,7 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
           // (services team is wiring lite/signal; extra args are ignored
           // harmlessly until then, and the seq guard drops late results).
           const lite = await fetchBulkLite(query, controller.signal);
-          if (!lite.ip) throw new Error(lite.error || pick(lang, 'Lookup failed', 'খোঁজ ব্যর্থ হয়েছে'));
+          if (!lite.ip) throw new Error(localizeRawError(lang, lite.error, 'Lookup failed', 'খোঁজ ব্যর্থ হয়েছে'));
           const row: Partial<BulkRow> = {
             status: 'ok',
             ip: lite.ip,
@@ -741,7 +718,7 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
                 'খোঁজ সার্ভিস রেট-লিমিট করেছে — ফল অজানা, এক মিনিট পর আবার চেষ্টা করুন।'),
             });
           } else {
-            update(idx, { status: 'error', error: e?.message || pick(lang, 'Lookup failed', 'খোঁজ ব্যর্থ হয়েছে') });
+            update(idx, { status: 'error', error: localizeRawError(lang, e, 'Lookup failed', 'খোঁজ ব্যর্থ হয়েছে') });
           }
         }
       }
@@ -797,7 +774,9 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
         onChange={(e) => { setText(e.target.value); if (e.target.value.trim()) setEmptyHint(false); }}
         placeholder={t(lang, 'bulkPlaceholder')}
         rows={4}
-        className="mt-3 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 outline-none resize-y"
+        enterKeyHint="enter"
+        autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        className="mt-3 w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 outline-none resize-y"
         aria-label={pick(lang, 'Bulk hosts', 'বাল্ক হোস্ট')}
       />
       {skippedCount > 0 && (
@@ -914,7 +893,6 @@ export function BulkCheckCard({ lang, onSelect }: { lang: Lang; onSelect: (host:
           </table>
         </div>
       )}
-      <LocalToast message={toast} />
     </section>
   );
 }

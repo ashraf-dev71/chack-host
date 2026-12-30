@@ -41,19 +41,29 @@ export function expiryWarning(days: number | null | undefined): ExpiryWarning {
   return 'ok';
 }
 
-/** Worst of the two known day counts, or null when neither is known. */
-export function worstDays(entry: Pick<WatchlistEntry, 'expiryDays' | 'sslDays'>): number | null {
+/** Worst of the two known day counts, or null when neither is known.
+ *  Counts were measured at lastChecked, so whole days elapsed since then
+ *  are subtracted — a 35-day count checked 40 days ago is expired, not ok. */
+export function worstDays(
+  entry: Pick<WatchlistEntry, 'expiryDays' | 'sslDays' | 'lastChecked'>,
+  now: number = Date.now(),
+): number | null {
   const known = [entry.expiryDays, entry.sslDays].filter(
     (d): d is number => typeof d === 'number' && Number.isFinite(d),
   );
-  return known.length ? Math.min(...known) : null;
+  if (!known.length) return null;
+  const elapsed = typeof entry.lastChecked === 'number' && Number.isFinite(entry.lastChecked) &&
+    Number.isFinite(now) && now > entry.lastChecked
+    ? Math.floor((now - entry.lastChecked) / 86_400_000)
+    : 0;
+  return Math.min(...known) - elapsed;
 }
 
 /** Derive display status from stored facts. 'error' (last recheck failed)
  *  is sticky until a successful recheck replaces it. */
-export function statusForEntry(entry: WatchlistEntry): WatchStatus {
+export function statusForEntry(entry: WatchlistEntry, now: number = Date.now()): WatchStatus {
   if (entry.status === 'error') return 'error';
-  const worst = worstDays(entry);
+  const worst = worstDays(entry, now);
   // No known day count (never checked, or expiry/SSL lookup failed) is
   // UNKNOWN — reachable is not the same as "expiry is fine".
   if (worst === null) return 'unknown';

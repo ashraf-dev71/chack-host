@@ -531,8 +531,10 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   // i18n EN+BN for new strings
   for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
-  assert.equal(pkg.version, '2.4.4');
-  assert.match(sw, /checkhost-v2\.4\.4-shell/);
+  // Derived from package.json so a version bump (pkg + sw cache + README
+  // changelog together) never requires editing this test.
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  assert.ok(sw.includes(`checkhost-v${pkg.version}-shell`), 'sw cache version');
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
@@ -778,13 +780,13 @@ check('v2.4.2 emailScore: tiny known subset is null, null MX not 20/20 (E5/A-P3)
 });
 
 check('v2.4.2 normalizeAnswerSet TXT case / SOA / MX leading zeros (E9)', () => {
-  assert.equal(normalizeAnswerSet(['AbC123Token']), 'AbC123Token');
-  assert.equal(normalizeAnswerSet(['010 MAIL.Example.COM.']), '10 mail.example.com');
+  assert.equal(normalizeAnswerSet(['AbC123Token']), '["AbC123Token"]');
+  assert.equal(normalizeAnswerSet(['010 MAIL.Example.COM.']), '["10 mail.example.com"]');
   assert.equal(
     normalizeAnswerSet(['NS1.EXAMPLE.COM. Hostmaster.Example.com. 2024010101 7200 3600 1209600 3600']),
     normalizeAnswerSet(['ns1.example.com. hostmaster.example.com. 2024010101 7200 3600 1209600 3600']),
   );
-  assert.equal(normalizeAnswerSet(['0 issue "LetsEncrypt.org"']), '0 issue letsencrypt.org');
+  assert.equal(normalizeAnswerSet(['0 issue "LetsEncrypt.org"']), '["0 issue letsencrypt.org"]');
 });
 
 check('v2.4.2 sanitize: octal IP, port 0, fake punycode, IPv6 garbage (E7/E13)', () => {

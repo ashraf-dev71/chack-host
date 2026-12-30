@@ -14,6 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { displayDomain, formatNumber, pick, type Lang } from '../i18n';
+import { showToast } from './copyText';
 import { fetchIPDetails, sanitizeInput } from '../services/ipService';
 import { fetchRdap, fetchSslInfo } from '../services/proService';
 import {
@@ -45,8 +46,6 @@ export default function WatchlistCard({
   const [entries, setEntries] = useState<WatchlistEntry[]>(() => listWatchlist());
   const [input, setInput] = useState('');
   const [checking, setChecking] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
   const stopRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -56,15 +55,9 @@ export default function WatchlistCard({
     return () => {
       mountedRef.current = false;
       stopRef.current = true;
-      window.clearTimeout(toastTimer.current);
     };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 3200);
-  }, []);
 
   const current = normalizeWatchQuery(currentQuery ?? '');
   const currentWatched = Boolean(current) && entries.some((e) => e.query === current);
@@ -283,7 +276,8 @@ export default function WatchlistCard({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={L('Add domain or IP, e.g. example.com', 'ডোমেইন বা IP যোগ করুন, যেমন example.com')}
-            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white"
+            enterKeyHint="done"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 text-base sm:text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white"
           />
           <button
             type="submit"
@@ -343,7 +337,7 @@ export default function WatchlistCard({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Star className="h-4 w-4 shrink-0 fill-amber-400 text-amber-500" aria-hidden />
-                    <span className="truncate font-mono text-sm font-bold text-slate-900">
+                    <span className="break-all min-w-0 font-mono text-sm font-bold text-slate-900">
                       {displayDomain(entry.query)}
                     </span>
                     {entry.ip && entry.ip !== entry.query && (
@@ -365,8 +359,8 @@ export default function WatchlistCard({
                     )}
                   </div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                    {daysChip(L('Domain expiry', 'ডোমেইনের মেয়াদ'), entry.expiryDays, checked)}
-                    {daysChip('SSL', entry.sslDays, checked)}
+                    {daysChip(L('Domain expiry', 'ডোমেইনের মেয়াদ'), entry.expiryDays === null || !entry.lastChecked ? entry.expiryDays : entry.expiryDays - Math.max(0, Math.floor((Date.now() - entry.lastChecked) / 86400000)), checked)}
+                    {daysChip('SSL', entry.sslDays === null || !entry.lastChecked ? entry.sslDays : entry.sslDays - Math.max(0, Math.floor((Date.now() - entry.lastChecked) / 86400000)), checked)}
                     <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
                       <CalendarClock className="h-3 w-3" aria-hidden />
                       {checked
@@ -391,7 +385,7 @@ export default function WatchlistCard({
                       onClick={() => onLookup(entry.query)}
                       title={L(`Look up ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} অনুসন্ধান করুন`)}
                       aria-label={L(`Look up ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} অনুসন্ধান করুন`)}
-                      className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+                      className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-70"
                     >
                       <Search className="h-4 w-4" aria-hidden />
                     </button>
@@ -402,7 +396,7 @@ export default function WatchlistCard({
                     onClick={() => remove(entry.query)}
                     title={L(`Remove ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} সরান`)}
                     aria-label={L(`Remove ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} সরান`)}
-                    className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                    className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-70"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden />
                   </button>
@@ -419,15 +413,6 @@ export default function WatchlistCard({
           '৩০ দিন বা তার কম বাকি থাকলে সতর্ক ব্যাজ দেখাবে (৭ দিন বা তার কম / মেয়াদ শেষ হলে লাল)। অনুসন্ধান ব্যর্থ হলে মান অজানাই থাকবে — অনুমান করা হবে না।')}
       </p>
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-4 left-1/2 z-10 max-w-[92%] -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-center text-xs font-bold text-white shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
     </section>
   );
 }

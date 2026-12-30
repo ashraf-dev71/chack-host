@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { displayDomain, formatDate, formatNumber, pick, type Lang } from '../i18n';
+import { displayDomain, formatDate, formatNumber, localizeRawError, pick, type Lang } from '../i18n';
 import { AlertTriangle, Check, Copy, GitCompareArrows } from 'lucide-react';
-import { copyText } from './copyText';
+import { copyText, showToast } from './copyText';
 import type { IPDetails, RdapInfo, SslInfo } from '../types';
 import { fetchIPDetails, sanitizeInput } from '../services/ipService';
 import { fetchRdap, fetchSslInfo } from '../services/proService';
@@ -73,14 +73,6 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
   const [input, setInput] = useState(initialCompare.input);
   const [left, setLeft] = useState<SideData | null>(initialCompare.left);
   const [right, setRight] = useState<SideData | null>(initialCompare.right);
-  const [toast, setToast] = useState('');
-  const toastTimer = useRef<number | undefined>(undefined);
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 2600);
-  };
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   useEffect(() => {
     try {
       sessionStorage.setItem(COMPARE_STORAGE_KEY,
@@ -119,10 +111,10 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
         setRight(r.value);
       } else if (l.status !== 'fulfilled') {
         setFailedQuery(query.slice(0, 80));
-        setError(l.reason?.message || L('Could not load the current host for comparison.', 'তুলনার জন্য বর্তমান হোস্ট লোড করা যায়নি।'));
+        setError(localizeRawError(lang, l.reason, 'Could not load the current host for comparison.', 'তুলনার জন্য বর্তমান হোস্ট লোড করা যায়নি।'));
       } else if (r.status !== 'fulfilled') {
         setFailedQuery(query.slice(0, 80));
-        setError(r.reason?.message || L(`Could not look up "${query.slice(0, 80)}".`, `"${query.slice(0, 80)}" খোঁজা যায়নি।`));
+        setError(localizeRawError(lang, r.reason, `Could not look up "${query.slice(0, 80)}".`, `"${query.slice(0, 80)}" খোঁজা যায়নি।`));
       }
     } finally {
       if (seq === runSeq.current) setLoading(false);
@@ -245,13 +237,15 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
           value={input}
           onChange={(e) => setInput(e.target.value)}
           placeholder={L('Second host, e.g. cloudflare.com or 8.8.8.8', 'দ্বিতীয় হোস্ট, যেমন cloudflare.com বা 8.8.8.8')}
-          className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-mono text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 outline-none"
+          enterKeyHint="go"
+          autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-200 text-base sm:text-sm font-mono text-slate-800 placeholder-slate-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/10 outline-none"
           aria-label={L('Second host to compare', 'তুলনার দ্বিতীয় হোস্ট')}
         />
         <button
           type="submit"
           disabled={loading || !input.trim()}
-          className="inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className="inline-flex min-h-11 items-center px-4 py-2.5 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-sm font-semibold transition-colors disabled:opacity-70 disabled:cursor-not-allowed cursor-pointer shrink-0"
         >
           {loading ? L('Comparing…', 'তুলনা হচ্ছে…') : L('Compare', 'তুলনা')}
         </button>
@@ -307,13 +301,6 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-      {toast && (
-        <div role="status" aria-live="polite"
-          className="no-print fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2">
-          <Check className="h-4 w-4 text-emerald-400 shrink-0" />
-          <span className="break-words">{toast}</span>
         </div>
       )}
     </section>

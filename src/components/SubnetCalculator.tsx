@@ -7,6 +7,7 @@ import {
   Network,
 } from 'lucide-react';
 import { pick, type Lang } from '../i18n';
+import { showToast } from './copyText';
 import {
   formatGroupedCount,
   formatSubnetSummary,
@@ -55,16 +56,8 @@ export default function SubnetCalculator({ lang = 'en' }: SubnetCalculatorProps)
   const [input, setInput] = useState('192.168.1.10/24');
   const [submitted, setSubmitted] = useState('192.168.1.10/24');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
 
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
-  };
 
   // Live result as the user types; submit just pins the same value so
   // Enter never reloads the page.
@@ -197,7 +190,8 @@ export default function SubnetCalculator({ lang = 'en' }: SubnetCalculatorProps)
           placeholder={L('e.g. 192.168.1.10/24 or 2001:db8::1/64', 'যেমন 192.168.1.10/24 বা 2001:db8::1/64')}
           aria-invalid={showError}
           aria-describedby={showError ? 'subnet-error' : undefined}
-          className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 font-mono text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white"
+          enterKeyHint="go"
+          className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50/70 px-3.5 py-2.5 font-mono text-base sm:text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white"
         />
         <button
           type="submit"
@@ -255,7 +249,7 @@ export default function SubnetCalculator({ lang = 'en' }: SubnetCalculatorProps)
                     {row.label}
                   </dt>
                   <dd
-                    className={`truncate text-sm font-bold text-slate-900 ${row.mono ? 'font-mono' : ''}`}
+                    className={`break-all min-w-0 text-sm font-bold text-slate-900 ${row.mono ? 'font-mono' : ''}`}
                     title={row.value}
                   >
                     {row.value}
@@ -300,15 +294,6 @@ export default function SubnetCalculator({ lang = 'en' }: SubnetCalculatorProps)
         </>
       )}
 
-      {toast && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900 px-4 py-2 text-xs font-bold text-white shadow-lg"
-        >
-          {toast}
-        </div>
-      )}
     </section>
   );
 }

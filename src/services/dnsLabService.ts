@@ -321,16 +321,25 @@ export async function fetchReverse(ip: string, signal?: AbortSignal): Promise<Re
   const ptrHosts = ptr.status === 'error' ? null
     : ptr.answers.map((a) => a.data.replace(/\.$/, ''));
   let forwardIps: string[] | null = null;
+  let forwardComplete = true;
   if (ptrHosts && ptrHosts.length) {
     const forwards = await Promise.all(ptrHosts.slice(0, 4).flatMap((host) => [
       dohQuery(host, 'A', signal), dohQuery(host, 'AAAA', signal),
     ]));
-    forwardIps = forwards.some((f) => f.status === 'error')
-      && forwards.every((f) => f.status === 'error')
-      ? null
-      : forwards.flatMap((f) => f.answers.map((a) => a.data));
+    forwardIps = forwards.flatMap((f) => f.answers.map((a) => a.data));
+    // Any forward error (or unchecked PTR hosts beyond the cap) + no
+    // match is UNKNOWN — the matching address may be in the part that
+    // failed. Only a complete forward set can prove mismatch.
+    forwardComplete = forwards.every((f) => f.status !== 'error') && ptrHosts.length <= 4;
+    if (!forwardComplete && forwardIps.length === 0 &&
+        forwards.every((f) => f.status === 'error')) {
+      forwardIps = null;
+    }
   }
-  return { ip, ptrName, ptrHosts, forwardIps, verdict: fcrdnsVerdict(ip, ptrHosts, forwardIps) };
+  return {
+    ip, ptrName, ptrHosts, forwardIps,
+    verdict: fcrdnsVerdict(ip, ptrHosts, forwardIps, forwardComplete),
+  };
 }
 
 export interface DanglingCandidate {
@@ -376,17 +385,59 @@ export async function fetchDnsLab(
   const vals = (type: string): string[] | null =>
     records[type].status === 'error' ? null : records[type].answers.map((a) => a.data);
 
-  onStage?.('Checking email DNS, wildcard and host variants…');
   const probeName = `${randomLabel()}.${domain}`;
-  const [email, wildcardProbes, hostCompare, propagation, speed] = await Promise.all([
-    fetchEmailDeep(domain, vals('TXT'), signal),
-    Promise.all([dohQuery(probeName, 'A', signal), dohQuery(probeName, 'AAAA', signal)]),
-    fetchHostCompare(domain, signal),
-    fetchPropagationDetailed(domain, 'A', signal),
-    fetchSpeedRace(domain, signal),
-  ]);
-  const wildcard = wildcardVerdictMulti(wildcardProbes);
   const nxdomain = records.A.status === 'nxdomain' || records.NS.status === 'nxdomain';
+  let email: EmailDeep;
+  let hostCompare: HostCompareRow[];
+  let propagation: Awaited<ReturnType<typeof fetchPropagationDetailed>>;
+  let speed: SpeedEntry[];
+  let wildcard: boolean | null;
+  if (nxdomain) {
+    // Nonexistent domain: skip email/host-compare/speed/wildcard queries
+    // entirely (data diet + no meaningless verdicts). Propagation still
+    // runs so the user sees every resolver agree it does not exist.
+    onStage?.('Domain does not exist — checking propagation…');
+    const naTag: TagStatusResult = {
+      status: 'unknown', record: null, tags: {},
+      detail: 'Domain does not exist (NXDOMAIN) — not applicable.',
+    };
+    email = {
+      spf: {
+        status: 'unknown', record: null,
+        detail: 'Domain does not exist (NXDOMAIN) — SPF not applicable.',
+        lookupCount: null, overLimit: false, countUnknown: true, chain: [], loops: [],
+      },
+      dmarc: {
+        status: 'unknown', record: null,
+        detail: 'Domain does not exist (NXDOMAIN) — DMARC not applicable.', tags: {},
+      },
+      dkim: {
+        foundSelectors: [], testedSelectors: DKIM_SELECTORS,
+        testingSelectors: [], known: false, status: 'unknown',
+      },
+      bimi: naTag, mtaSts: naTag, tlsRpt: naTag,
+    };
+    hostCompare = [domain, `www.${domain}`, `mail.${domain}`]
+      .map((host) => ({ host, a: null, aaaa: null, cname: null }));
+    speed = [];
+    wildcard = null;
+    propagation = await fetchPropagationDetailed(domain, 'A', signal);
+  } else {
+    onStage?.('Checking email DNS, wildcard and host variants…');
+    const [emailResult, wildcardProbes, hostCompareResult, propagationResult, speedResult] =
+      await Promise.all([
+        fetchEmailDeep(domain, vals('TXT'), signal),
+        Promise.all([dohQuery(probeName, 'A', signal), dohQuery(probeName, 'AAAA', signal)]),
+        fetchHostCompare(domain, signal),
+        fetchPropagationDetailed(domain, 'A', signal),
+        fetchSpeedRace(domain, signal),
+      ]);
+    email = emailResult;
+    hostCompare = hostCompareResult;
+    propagation = propagationResult;
+    speed = speedResult;
+    wildcard = wildcardVerdictMulti(wildcardProbes);
+  }
   if (nxdomain) {
     // A nonexistent domain has no email/DNSSEC posture to grade.
     email.spf = {
@@ -424,9 +475,11 @@ export async function fetchDnsLab(
       const [a, aaaa] = await Promise.all([
         dohQuery(cleanTarget, 'A', signal), dohQuery(cleanTarget, 'AAAA', signal),
       ]);
+      // NXDOMAIN is name-level (definitive); an error in one family with
+      // only nodata in the other is unknown, never low/medium risk.
       const status = a.status === 'ok' || aaaa.status === 'ok' ? 'ok'
         : a.status === 'nxdomain' || aaaa.status === 'nxdomain' ? 'nxdomain'
-        : a.status === 'error' && aaaa.status === 'error' ? 'error' : 'nodata';
+        : a.status === 'error' || aaaa.status === 'error' ? 'error' : 'nodata';
       const risk = danglingCnameRisk(cleanTarget, status);
       return {
         host, target: cleanTarget, service: risk.service,

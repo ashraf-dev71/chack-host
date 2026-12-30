@@ -11,7 +11,8 @@ import {
   Share2, 
   CheckCircle2, 
   AlertTriangle,
-  Globe
+  Globe,
+  Globe2
 } from 'lucide-react';
 import { IPDetails, LatencyTestResult } from '../types';
 import { displayDomain, pick, t, type Lang } from '../i18n';
@@ -118,7 +119,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               {details.type}
             </span>
             {details.queriedDomain && (
-              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200 flex items-center gap-1">
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200 flex items-center gap-1 min-w-0 max-w-full break-all">
                 <Globe className="h-3 w-3" />
                 {details.queriedDomain}
               </span>
@@ -137,7 +138,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           {details.queriedDomain ? (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-3">
-                <h1
+                <h2
                   id="display-domain-name"
                   className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-900 font-mono tracking-tight break-all select-all"
                 >
@@ -145,7 +146,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                   {displayDomain(details.queriedDomain) !== details.queriedDomain && (
                     <span className="block text-xs sm:text-sm font-semibold text-slate-500 mt-1">{details.queriedDomain}</span>
                   )}
-                </h1>
+                </h2>
                 <button
                   id="copy-domain-btn"
                   onClick={() => void copyToast(details.queriedDomain || '', setCopiedDomain, L('Domain', 'ডোমেইন'))}
@@ -162,8 +163,8 @@ ${L('Source', 'উৎস')}: ${details.source}`;
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-slate-500 font-semibold uppercase tracking-wider">{L('Primary Resolved IP:', 'প্রধান প্রাপ্ত IP:')}</span>
-                <span className="inline-flex items-stretch overflow-hidden rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold whitespace-nowrap">
-                  <span className="flex items-center gap-1.5 px-2.5 py-1">
+                <span className="inline-flex items-stretch overflow-hidden rounded-lg bg-blue-50 text-blue-800 border border-blue-200 font-mono text-sm font-bold min-w-0 max-w-full">
+                  <span className="flex items-center gap-1.5 px-2.5 py-1 min-w-0 break-all">
                     <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true"></span>
                     {details.ip}
                   </span>
@@ -182,12 +183,12 @@ ${L('Source', 'উৎস')}: ${details.source}`;
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-3">
-              <h1 
+              <h2
                 id="display-ip-address"
                 className="text-3xl sm:text-4xl md:text-5xl font-extrabold text-slate-800 font-mono tracking-tight break-all select-all"
               >
                 {details.ip}
-              </h1>
+              </h2>
               <button
                 id="copy-ip-btn"
                 onClick={handleCopyIP}
@@ -212,8 +213,8 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                   key={ip}
                   className={`px-2 py-0.5 rounded-md text-[11px] border ${
                     ip === details.ip
-                      ? 'bg-blue-100/70 border-blue-300 text-blue-800 font-bold'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                      ? 'bg-blue-100/70 border-blue-300 text-blue-800 font-bold break-all min-w-0'
+                      : 'bg-slate-50 border-slate-200 text-slate-600 break-all min-w-0'
                   }`}
                 >
                   {ip}
@@ -223,7 +224,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           )}
 
           {details.hostname && !details.queriedDomain && (
-            <p className="text-sm font-mono text-slate-500 truncate max-w-xl">
+            <p className="text-sm font-mono text-slate-500 break-all min-w-0 max-w-xl">
               {isMyIP ? L('ISP domain', 'ISP ডোমেইন') : L('Host', 'হোস্ট')}: {details.hostname}
             </p>
           )}
@@ -284,9 +285,13 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                   onError={() => setFlagImgFailed(true)}
                 />
               ) : (
-                <span className="text-xl shrink-0" role="img" aria-label={details.country}>
-                  {details.countryFlag || '🌐'}
-                </span>
+                details.countryFlag && details.countryFlag !== '🌐' ? (
+                  <span className="text-xl shrink-0" role="img" aria-label={details.country}>
+                    {details.countryFlag}
+                  </span>
+                ) : (
+                  <Globe2 className="h-6 w-6 shrink-0 text-violet-600" role="img" aria-label={details.country} />
+                )
               )}
               <p className="text-sm font-semibold text-slate-800 break-words" title={`${details.city || L('Unknown', 'অজানা')}, ${details.country || L('Unknown', 'অজানা')}`}>
                 {details.city || L('Unknown', 'অজানা')}, {details.countryCode || details.country || L('Unknown', 'অজানা')}
@@ -351,7 +356,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                 onClick={onRetestLatency}
                 disabled={isRetestingLatency}
                 aria-busy={isRetestingLatency || undefined}
-                className="inline-flex min-h-10 items-center gap-1.5 px-2.5 -mr-2 rounded-lg text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 cursor-pointer font-bold disabled:opacity-60 disabled:cursor-wait"
+                className="inline-flex min-h-10 items-center gap-1.5 px-2.5 -mr-2 rounded-lg text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 cursor-pointer font-bold disabled:opacity-70 disabled:cursor-wait"
                 title={L('Retest ping latency', 'পিং লেটেন্সি আবার পরীক্ষা')}
               >
                 {isRetestingLatency && (

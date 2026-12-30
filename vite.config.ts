@@ -67,9 +67,14 @@ export default defineConfig(() => {
       sourcemap: false,
       rollupOptions: {
         output: {
-          manualChunks: {
-            react: ['react', 'react-dom'],
-            leaflet: ['leaflet'],
+          // Function form: the object form only captured 'react' itself —
+          // react-dom + scheduler stayed in the main chunk. Match by path
+          // so the whole React runtime lands in a cacheable vendor chunk.
+          manualChunks(id: string) {
+            const modulePath = id.replace(/\\/g, '/');
+            if (/\/node_modules\/(react|react-dom|scheduler)\//.test(modulePath)) return 'vendor';
+            if (modulePath.includes('/node_modules/leaflet/')) return 'leaflet';
+            return undefined;
           },
         },
       },

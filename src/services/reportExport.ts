@@ -258,7 +258,11 @@ export function reportSubject(details: any, lang: ReportLang = 'en'): string {
 }
 
 const mdCell = (s: string): string =>
-  s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
+  s.replace(/\r?\n/g, ' ')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\|/g, '\\|').replace(/\[/g, '\\[').replace(/\]/g, '\\]')
+    .replace(/`/g, '\\`')
+    .trim();
 
 export function buildMarkdownReport(details: any, lang: ReportLang = 'en'): string {
   const bn = lang === 'bn';
@@ -291,7 +295,7 @@ export function buildMarkdownReport(details: any, lang: ReportLang = 'en'): stri
  *  (same rule as proLogic.csvCell). */
 export function reportCsvCell(value: unknown): string {
   let v = String(value ?? '');
-  if (/^[=+\-@\t\r]/.test(v)) v = `'${v}`;
+  if (/^\s*[=+\-@\t\r]/.test(v)) v = `'${v}`;
   return `"${v.replace(/"/g, '""')}"`;
 }
 

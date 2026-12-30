@@ -1,3 +1,5 @@
+import { useEffect, type RefObject } from 'react';
+
 /**
  * Shared clipboard + toast helpers (team B dashboard).
  * Other teams may import { copyText, copyWithToast, showToast } from
@@ -68,8 +70,11 @@ export function showToast(message: string, options: ToastOptions = {}): void {
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'toast-close';
-  close.setAttribute('aria-label', 'Dismiss');
-  close.textContent = '×';
+  const bn = document.documentElement.lang === 'bn' ||
+    (() => { try { return localStorage.getItem('checkhost_lang') === 'bn'; } catch { return false; } })();
+  close.setAttribute('aria-label', bn ? 'বন্ধ করুন' : 'Dismiss');
+  // Lucide "x" icon (inline SVG; this module has no JSX).
+  close.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
   close.addEventListener('click', dismiss);
   el.appendChild(close);
 
@@ -120,4 +125,69 @@ export async function copyWithToast(
   const ok = await copyText(text);
   showToast(ok ? successMessage : failureMessage, { kind: ok ? 'success' : 'error' });
   return ok;
+}
+
+/** Modal a11y shared by palette/settings (same pattern as RawJsonModal):
+ *  focus moves in on open and returns to the opener on close, body scroll
+ *  is locked, Tab is trapped inside, Escape closes from anywhere. */
+export function useDialogA11y(
+  open: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+  initialFocusRef: RefObject<HTMLElement | null>,
+  onClose: () => void,
+): void {
+  useEffect(() => {
+    if (!open) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = window.setTimeout(() => {
+      (initialFocusRef.current ||
+        containerRef.current?.querySelector<HTMLElement>(
+          'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ))?.focus();
+    }, 30);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
+      if (e.key !== 'Tab' || !containerRef.current) return;
+      const focusables = (Array.from(
+        containerRef.current.querySelectorAll(
+          'button:not([disabled]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        ),
+      ) as unknown as HTMLElement[]).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault(); first.focus();
+      } else if (!containerRef.current.contains(document.activeElement)) {
+        e.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', onKey);
+      if (opener && document.contains(opener)) opener.focus();
+    };
+    // onClose identity changes per render in callers; open/container drive it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+}
+
+/** Scroll behavior honouring the Settings reduced-motion choice:
+ *  html.reduce-motion (Reduce, or System+OS reduce) -> instant;
+ *  html.motion-full (Full) overrides the OS preference. Lives here (not
+ *  i18n) so the English-only DNS Lab can use it without i18n imports. */
+export function preferredScrollBehavior(): ScrollBehavior {
+  if (typeof document === 'undefined') return 'smooth';
+  const rootEl = document.documentElement;
+  if (rootEl.classList.contains('reduce-motion')) return 'auto';
+  if (rootEl.classList.contains('motion-full')) return 'smooth';
+  return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 }
