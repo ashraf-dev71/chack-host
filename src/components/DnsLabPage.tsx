@@ -1,18 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft, Check, Copy, FlaskConical, Gauge, Globe2, MailCheck, Network,
-  Printer, Radio, RefreshCw, ShieldCheck, Trash2, X, Zap, Camera,
+  Printer, Radio, RefreshCw, ShieldCheck, X, Zap,
   AlertTriangle, Braces, Terminal, ArrowRight,
 } from 'lucide-react';
 import { sanitizeInput, propagationHeadline } from '../services/proLogic';
 import {
-  DNS_RECORD_TYPES, SNAPSHOT_KEY, DNS_LAB_LAST_DOMAIN_KEY, resolveDnsLabInitial,
-  digCommand, formatTtl, ttlRemaining,
-  parseSnapshots, makeSnapshot, diffSnapshots, validateCustomResolver,
-  rcodeName, type DohResult, type DnsSnapshot,
+  DNS_RECORD_TYPES, DNS_LAB_LAST_DOMAIN_KEY, resolveDnsLabInitial,
+  digCommand, formatTtl, ttlRemaining, rcodeName,
 } from '../services/dnsLabLogic';
 import {
-  fetchDnsLab, fetchPropagationDetailed, fetchReverse, fetchCustomResolver,
+  fetchDnsLab, fetchPropagationDetailed, fetchReverse,
   type DnsLabResult,
 } from '../services/dnsLabService';
 import { copyText, preferredScrollBehavior, showToast } from './copyText';
@@ -20,7 +18,7 @@ import { copyText, preferredScrollBehavior, showToast } from './copyText';
 /* DNS Lab — dedicated page, English only (user instruction).
    The rest of the site keeps its language toggle untouched. */
 
-const card = 'rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0';
+const card = 'glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0';
 const h2 = 'text-base font-bold text-slate-900 flex items-center gap-2';
 const ghostBtn =
   'px-3 min-h-11 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 transition-colors cursor-pointer inline-flex items-center gap-1.5';
@@ -29,10 +27,8 @@ const TABS = [
   { id: 'health', label: 'Health Score' },
   { id: 'security', label: 'DNSSEC & Security' },
   { id: 'email', label: 'Email DNS' },
-  { id: 'speed', label: 'Speed Race' },
   { id: 'propagation', label: 'Propagation' },
   { id: 'reverse', label: 'Reverse DNS' },
-  { id: 'custom', label: 'Custom Resolver' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -140,21 +136,6 @@ function HealthRing({ score }: { score: number | null }) {
   );
 }
 
-/** Defensive: services may add cached/implausible/note fields to speed rows. */
-function speedNote(entry: unknown): string {
-  const e = entry as { cached?: boolean; implausible?: boolean; note?: string; warning?: string } | null;
-  if (!e) return '';
-  if (typeof e.note === 'string' && e.note.trim()) return e.note.trim();
-  if (typeof e.warning === 'string' && e.warning.trim()) return e.warning.trim();
-  if (e.implausible) return 'Implausibly fast — likely a cached answer, not real network speed.';
-  if (e.cached) return 'Likely cached — treat as a floor, not raw resolver speed.';
-  return '';
-}
-function sampleMs(v: unknown): string {
-  const n = typeof v === 'number' ? v : (v as { ms?: number } | null)?.ms;
-  return typeof n === 'number' && Number.isFinite(n) ? `${Math.round(n)} ms` : 'unknown';
-}
-
 export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   key?: string;
   /** Explicit ?domain= from the URL — always wins when present. */
@@ -183,9 +164,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   const [copiedKey, setCopiedKey] = useState('');
   const [rawModal, setRawModal] = useState<{ title: string; json: string } | null>(null);
   const [now, setNow] = useState(Date.now());
-  const [snapshots, setSnapshots] = useState<DnsSnapshot[]>(() => {
-    try { return parseSnapshots(localStorage.getItem(SNAPSHOT_KEY)).slice(0, 20); } catch { return []; }
-  });
   const [propType, setPropType] = useState('A');
   const [propOverride, setPropOverride] = useState<DnsLabResult['propagation'] | null>(null);
   const [propLoading, setPropLoading] = useState(false);
@@ -193,12 +171,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   const [manualReverse, setManualReverse] = useState<DnsLabResult['reverse'][number] | null>(null);
   const [reverseLoading, setReverseLoading] = useState(false);
   const [reverseError, setReverseError] = useState<string | null>(null);
-  const [customUrl, setCustomUrl] = useState('https://dns.google/resolve');
-  const [customName, setCustomName] = useState('');
-  const [customType, setCustomType] = useState('A');
-  const [customResult, setCustomResult] = useState<DohResult | null>(null);
-  const [customError, setCustomError] = useState<string | null>(null);
-  const [customLoading, setCustomLoading] = useState(false);
   const [announce, setAnnounce] = useState('');
   const [propShownType, setPropShownType] = useState('A');
   const [tabsStuck, setTabsStuck] = useState(false);
@@ -208,7 +180,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
   const abortRef = useRef<AbortController | null>(null);
   const propSeqRef = useRef(0);
   const reverseSeqRef = useRef(0);
-  const customSeqRef = useRef(0);
   const closeRef = useRef<HTMLButtonElement>(null);
   const tabStripRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
@@ -373,7 +344,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
       });
       if (seq !== seqRef.current) return;
       setResult(lab);
-      setCustomName(clean);
       setAnnounce(lab.records.A.status === 'nxdomain'
         ? `DNS test finished: ${clean} does not exist (NXDOMAIN).`
         : `DNS test finished for ${clean}. Health ${lab.health.score === null ? 'unknown' : `${lab.health.score} of 100`}.`);
@@ -418,49 +388,8 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
     setAnnounce('DNS test cancelled.');
   };
 
-  const domainSnapshots = useMemo(
-    () => (result ? snapshots.filter((s) => s.domain === result.domain) : []),
-    [snapshots, result],
-  );
-  const snapshotDiff = useMemo(() => {
-    if (!result || domainSnapshots.length === 0) return null;
-    const current = makeSnapshot(result.domain, Object.fromEntries(
-      DNS_RECORD_TYPES.map((t) => [t, result.records[t].answers.map((a) => a.data)]),
-    ), result.fetchedAt);
-    return diffSnapshots(domainSnapshots[0], current);
-  }, [result, domainSnapshots]);
-
   const isNxdomain = !!result && (result.records.A.status === 'nxdomain' || result.records.AAAA.status === 'nxdomain');
   const apex = result ? apexGuess(result.domain) : null;
-  const totalAnswers = result
-    ? DNS_RECORD_TYPES.reduce((n, t) => n + result.records[t].answers.length, 0) : 0;
-  const allError = !!result && DNS_RECORD_TYPES.every((t) => result.records[t].status === 'error');
-  const snapshotBlockedReason = !result ? null
-    : isNxdomain ? 'Snapshot not saved for a nonexistent domain (NXDOMAIN) — there are no records to compare later.'
-    : allError ? 'Snapshot not saved: every lookup failed, so this result is unknown, not empty.'
-    : totalAnswers === 0 ? 'Snapshot not saved: this result has no records to compare later.'
-    : null;
-
-  const saveSnapshot = () => {
-    if (snapshotBlockedReason) { setAnnounce(snapshotBlockedReason); return; }
-    if (!result) return;
-    const snap = makeSnapshot(result.domain, Object.fromEntries(
-      DNS_RECORD_TYPES.map((t) => [t, result.records[t].answers.map((a) => a.data)]),
-    ), Date.now());
-    // Saving twice must not create duplicate keys / identical entries.
-    const deduped = snapshots.filter((x) =>
-      !(x.domain === snap.domain &&
-        JSON.stringify(x.records) === JSON.stringify(snap.records)));
-    const next = [snap, ...deduped].slice(0, 20);
-    setSnapshots(next);
-    try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(next)); } catch { /* quota */ }
-  };
-  const deleteSnapshot = (at: number, domain: string) => {
-    const next = snapshots.filter((s) => !(s.at === at && s.domain === domain));
-    setSnapshots(next);
-    try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify(next)); } catch { /* ignore */ }
-  };
-
   const rerunPropagation = async () => {
     if (!result) return;
     const seq = ++propSeqRef.current;
@@ -480,35 +409,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
     }
   };
 
-  const runCustom = async () => {
-    const valid = validateCustomResolver(customUrl);
-    if (!valid.ok) { setCustomError('error' in valid ? valid.error : 'Invalid endpoint.'); setCustomResult(null); return; }
-    const nameCheck = sanitizeInput(customName || result?.domain || '');
-    if (!nameCheck.isDomain && !nameCheck.isIP) {
-      setCustomError('Enter a valid domain to query.');
-      setCustomResult(null);
-      return;
-    }
-    const seq = ++customSeqRef.current;
-    setCustomLoading(true);
-    setCustomError(null);
-    setCustomResult(null); // previous answer must not sit under "Querying…"
-    setAnnounce('Querying custom resolver…');
-    try {
-      const r = await fetchCustomResolver(valid.url, nameCheck.clean, customType);
-      if (seq === customSeqRef.current) { setCustomResult(r); setAnnounce('Custom resolver query finished.'); }
-    } catch (e: any) {
-      if (seq === customSeqRef.current) {
-        setCustomResult(null);
-        setCustomError(e?.message || 'Custom resolver query failed.');
-      }
-    } finally {
-      if (seq === customSeqRef.current) setCustomLoading(false);
-    }
-  };
-
   const propagation = propOverride || result?.propagation;
-  const fastest = result?.speed.find((s) => s.medianMs !== null);
 
   return (
     <main className="flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-5 sm:space-y-6 min-w-0">
@@ -528,8 +429,8 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
             DNS testing.<br /><span className="aurora-text">All in one place.</span>
           </h1>
           <p className="mt-2 text-sm sm:text-base text-slate-500 max-w-2xl [@media(max-height:500px)]:hidden">
-            Every record type, health score, DNSSEC, email DNS, resolver speed,
-            propagation and reverse DNS — real live queries, no fake results.
+            Every record type, health score, DNSSEC, email DNS, propagation
+            and reverse DNS — real live queries, no fake results.
           </p>
           <form
             className="no-print mt-4 [@media(max-height:500px)]:mt-2 flex flex-col sm:flex-row gap-2 max-w-2xl"
@@ -582,8 +483,8 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
       {loading && !result && (
         <div aria-hidden="true" className="space-y-5 sm:space-y-6">
           {/* Reserve summary-card + tab-strip space so results land without shifting (CLS) */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 animate-pulse">
-            {[0, 1, 2, 3].map((i) => (
+          <div className="grid gap-4 sm:grid-cols-3 animate-pulse">
+            {[0, 1, 2].map((i) => (
               <div key={i} className="min-h-40 sm:min-h-44 bg-white rounded-2xl border border-slate-200 lab-shimmer" />
             ))}
           </div>
@@ -604,8 +505,8 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
             <li>DNS health score with a transparent per-check breakdown</li>
             <li>DNSSEC validation, wildcard and dangling-CNAME risk checks</li>
             <li>Email DNS deep dive: SPF lookup count, DMARC, DKIM, BIMI, MTA-STS, TLS-RPT</li>
-            <li>Resolver speed race, propagation, snapshots and change compare</li>
-            <li>Reverse DNS with forward-confirmed (FCrDNS) check, plus custom DoH resolver</li>
+            <li>Propagation across four public resolvers</li>
+            <li>Reverse DNS with forward-confirmed (FCrDNS) check</li>
           </ul>
         </section>
       )}
@@ -618,7 +519,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
           </div>
 
           {/* Summary strip (screen only — print report repeats it) */}
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 print:hidden">
+          <div className="grid gap-4 sm:grid-cols-3 print:hidden">
             <section className={card}>
               <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">DNS Health</p>
               <div className="flex items-center gap-3 mt-1">
@@ -647,7 +548,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 <p className="text-xs text-amber-700 mt-2">
                   Subdomain score — NS/SOA/SPF/DMARC live on the apex, so this reads low.
                   Judge health on <b>{apex}</b>.{' '}
-                  <button type="button" className="no-print underline font-bold cursor-pointer min-h-10"
+                  <button type="button" className="no-print underline font-bold cursor-pointer min-h-11"
                     onClick={() => { setInput(apex); void run(apex); }}>
                     Test {apex}
                   </button>
@@ -677,19 +578,9 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               {result.propagation.hasRecords && !result.propagation.hasMajority && (
                 <p className="text-xs text-amber-700 mt-1">
                   No majority — resolvers disagree right now (same wording as the
-                  Propagation tab and dashboard). Not 0%, not proof of a failure.
+                  Propagation tab). Not 0%, not proof of a failure.
                 </p>
               )}
-            </section>
-            <section className={card}>
-              <p className="text-xs font-bold text-slate-500 uppercase tracking-wide">Fastest resolver</p>
-              <p className="text-3xl font-extrabold text-slate-900 mt-1">
-                {fastest ? `${Math.round(fastest.medianMs!)} ms` : 'Unknown'}
-              </p>
-              <p className="text-xs text-slate-500 mt-2">
-                {fastest ? `${fastest.resolver} (median of samples, incl. HTTP overhead)` : 'No resolver responded'}
-                {fastest && speedNote(fastest) ? ` · ${speedNote(fastest)}` : ''}
-              </p>
             </section>
           </div>
 
@@ -720,10 +611,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
               DMARC: {result.email.dmarc.status}{result.email.dmarc.record ? ` (${result.email.dmarc.record})` : ''} ·
               DKIM: {result.email.dkim.foundSelectors.length ? `found ${result.email.dkim.foundSelectors.join(', ')}` : result.email.dkim.known ? 'not found among tested selectors' : 'unknown'} ·
               BIMI: {result.email.bimi.status} · MTA-STS: {result.email.mtaSts.status} · TLS-RPT: {result.email.tlsRpt.status}</p>)}
-            <h2>Resolver speed (median, incl. HTTP overhead)</h2>
-            <ul>{result.speed.map((x) => (
-              <li key={x.resolver}>{x.resolver}: {x.medianMs === null ? 'no response' : `${Math.round(x.medianMs)} ms median`}{speedNote(x) ? ` — ${speedNote(x)}` : ''}</li>
-            ))}</ul>
             <h2>Propagation (A)</h2>
             <p>{propagationHeadline(result.propagation)} · {result.propagation.responded}/4 resolvers responded.</p>
             <h2>Reverse DNS</h2>
@@ -841,7 +728,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                               TTL {formatTtl(ttlRemaining(a.ttl, r.fetchedAt, now))}
                             </span>
                             <button type="button" aria-label={`Copy ${type} record value`}
-                              className="no-print grid place-items-center h-10 w-10 shrink-0 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
+                              className="no-print grid place-items-center h-11 w-11 shrink-0 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-blue-700 hover:bg-blue-50 cursor-pointer"
                               onClick={() => void copy(`val-${type}-${i}`, a.data)}>
                               {copiedKey === `val-${type}-${i}`
                                 ? <span className="lab-pop"><Check className="h-4 w-4 text-emerald-600" /></span>
@@ -941,7 +828,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                     {isNxdomain ? (
                       <p className="mt-1">Not applicable — domain does not exist (NXDOMAIN).</p>
                     ) : result.dangling.length === 0 ? (
-                      <p className="mt-1">No CNAME on root, www or mail to check.</p>
+                      <p className="mt-1">No CNAME on the root to check.</p>
                     ) : (
                       <ul className="mt-2 space-y-2">
                         {result.dangling.map((d, i) => (
@@ -1052,50 +939,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
             </section>
           )}
 
-          {tab === 'speed' && (
-            <section className={`${card} print:hidden`}>
-              <h2 className={h2}><Gauge className="h-5 w-5 text-blue-600" /> Resolver speed race</h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Real timed DoH queries from your browser (3 samples each, median shown).
-                Timing includes HTTP/TLS overhead and possible caching — it compares
-                resolvers from your connection, not raw DNS server speed.
-              </p>
-              <div className="mt-4 space-y-2">
-                {result.speed.map((s, i) => {
-                  const max = Math.max(...result.speed.map((x) => x.medianMs ?? 0), 1);
-                  return (
-                    <div key={s.resolver} className="lab-row-in bg-slate-50 border border-slate-200/80 rounded-xl p-3"
-                      style={{ animationDelay: `${i * 70}ms` }}>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-sm text-slate-900">
-                          {i === 0 && s.medianMs !== null ? '🥇 ' : ''}{s.resolver}
-                        </span>
-                        <span className="text-sm font-extrabold text-slate-900">
-                          {s.medianMs === null ? 'no response' : `${Math.round(s.medianMs)} ms median`}
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          median of samples: {s.samples.length ? s.samples.map(sampleMs).join(', ') : 'none'}
-                          {s.errors > 0 && ` · ${s.errors} failed`}
-                        </span>
-                        {speedNote(s) && (
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                            {speedNote(s)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="h-2 rounded-full bg-slate-100 overflow-hidden mt-2" aria-hidden="true">
-                        <div className="h-full rounded-full lab-bar-grow" style={{
-                          width: `${s.medianMs === null ? 0 : Math.max(4, (s.medianMs / max) * 100)}%`,
-                          background: 'linear-gradient(90deg,#06b6d4,#8b5cf6,#ec4899)',
-                        }} />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
           {tab === 'propagation' && propagation && (
             <div className="space-y-4 print:hidden">
               <section className={card}>
@@ -1156,97 +999,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 </div>
               </section>
 
-              <section className={card}>
-                <h2 className={h2}><Globe2 className="h-5 w-5 text-purple-600" /> Root vs www vs mail</h2>
-                <div className="mt-3 min-w-0">
-                  <table className="w-full text-xs sm:text-sm table-fixed">
-                    <thead>
-                      <tr className="text-left text-slate-500">
-                        <th className="py-2 pr-2 w-[28%]">Host</th><th className="py-2 pr-2">A</th>
-                        <th className="py-2 pr-2">AAAA</th><th className="py-2">CNAME</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.hostCompare.map((row) => (
-                        <tr key={row.host} className="border-t border-slate-200 align-top">
-                          <td className="py-2 pr-2 font-mono font-bold text-slate-900 [overflow-wrap:anywhere]">{row.host}</td>
-                          {([row.a, row.aaaa, row.cname] as const).map((vals, i) => (
-                            <td key={i} className="py-2 pr-2 font-mono text-slate-700 [overflow-wrap:anywhere]">
-                              {vals === null ? 'unknown' : vals.length ? vals.join(', ') : '—'}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className={card}>
-                <h2 className={h2}><Camera className="h-5 w-5 text-blue-600" /> Snapshots &amp; change compare</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Save today&apos;s records in this browser, re-test later, and see exactly
-                  what changed. Stored locally only (max 20).
-                </p>
-                <div className="no-print mt-3 flex flex-wrap gap-2">
-                  <button type="button" onClick={saveSnapshot} disabled={!!snapshotBlockedReason}
-                    className={`${ghostBtn} disabled:opacity-70 disabled:cursor-not-allowed`}>
-                    <Camera className="h-4 w-4" /> Save snapshot of this result
-                  </button>
-                  {snapshotBlockedReason && (
-                    <p role="alert" className="text-xs text-amber-700 self-center">{snapshotBlockedReason}</p>
-                  )}
-                </div>
-                {domainSnapshots.length === 0 && (
-                  <p className="mt-3 text-sm text-slate-500 flex items-center gap-2">
-                  <Camera className="h-4 w-4 text-violet-500 shrink-0" />
-                  No saved snapshot for {result.domain} yet — save one above, then re-test later to see exactly what changed.
-                </p>
-                )}
-                {domainSnapshots.length > 0 && snapshotDiff && (
-                  <div className="mt-3 text-sm text-slate-600">
-                    <p>
-                      Comparing snapshot from {new Date(domainSnapshots[0].at).toLocaleString()} with this result:{' '}
-                      {Object.keys(domainSnapshots[0].records).length === 0
-                        ? <Badge tone="amber">saved snapshot was empty — comparison is not meaningful</Badge>
-                        : snapshotBlockedReason
-                          ? <Badge tone="amber">current result has no usable records — comparison is not meaningful</Badge>
-                          : snapshotDiff.identical
-                            ? <Badge tone="green">no record changes</Badge>
-                            : <Badge tone="amber">{snapshotDiff.changedTypes} type(s) changed</Badge>}
-                    </p>
-                    <ul className="mt-2 space-y-2">
-                      {snapshotDiff.rows.map((row) => (
-                        <li key={row.type} className="bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-                          <b className="font-mono">{row.type}</b>
-                          {row.added.map((v) => (
-                            <p key={`a-${v}`} className="text-xs font-mono text-emerald-700 break-all">+ {v}</p>
-                          ))}
-                          {row.removed.map((v) => (
-                            <p key={`r-${v}`} className="text-xs font-mono text-rose-700 break-all">− {v}</p>
-                          ))}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {snapshots.length > 0 && (
-                  <ul className="mt-4 space-y-1.5">
-                    {snapshots.map((s) => (
-                      <li key={`${s.domain}-${s.at}`} className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                        <span className="font-mono font-bold text-slate-800">{s.domain}</span>
-                        <span>{new Date(s.at).toLocaleString()}</span>
-                        <span>{Object.keys(s.records).length} record types</span>
-                        <button type="button" aria-label={`Delete snapshot of ${s.domain}`}
-                          onClick={() => deleteSnapshot(s.at, s.domain)}
-                          className="no-print grid place-items-center h-10 w-10 rounded-lg hover:bg-rose-50 cursor-pointer">
-                          <Trash2 className="h-4 w-4 text-rose-600" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
             </div>
           )}
 
@@ -1308,69 +1060,6 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
             </section>
           )}
 
-          {tab === 'custom' && (
-            <section className={`${card} print:hidden`}>
-              <h2 className={h2}><Terminal className="h-5 w-5 text-blue-600" /> Custom DoH resolver</h2>
-              <p className="text-xs text-slate-500 mt-1">
-                Query any DNS-over-HTTPS JSON endpoint. It must allow browser access (CORS);
-                many resolvers do not, and that failure is shown honestly.
-              </p>
-              <div className="no-print mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto_auto]">
-                <label className="sr-only" htmlFor="custom-url">DoH endpoint URL</label>
-                <input id="custom-url" value={customUrl} onChange={(e) => setCustomUrl(e.target.value)}
-                  placeholder="https://dns.google/resolve"
-                  autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  enterKeyHint="go" className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 font-mono text-base sm:text-sm outline-none focus:border-violet-400" />
-                <label className="sr-only" htmlFor="custom-name">Domain to query</label>
-                <input id="custom-name" value={customName} onChange={(e) => setCustomName(e.target.value)}
-                  placeholder={result.domain}
-                  autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                  enterKeyHint="go" className="min-w-0 min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-900 text-base outline-none focus:border-violet-400" />
-                <label className="sr-only" htmlFor="custom-type">Record type</label>
-                <select id="custom-type" value={customType} onChange={(e) => setCustomType(e.target.value)}
-                  className="min-h-11 px-3 rounded-xl border border-slate-200 bg-white text-slate-800 font-mono text-base sm:text-sm">
-                  {DNS_RECORD_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-                <button type="button" onClick={() => void runCustom()} disabled={customLoading}
-                  className="btn-gradient min-h-11 px-5 rounded-xl text-white text-sm font-bold cursor-pointer disabled:opacity-70">
-                  {customLoading ? 'Querying…' : 'Query'}
-                </button>
-              </div>
-              {customError && (
-                <p role="alert" className="mt-3 text-sm text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-3 flex gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" /> {customError}
-                </p>
-              )}
-              {customResult && (
-                <div className="mt-4">
-                  <p className="flex flex-wrap items-center gap-2 text-sm">
-                    <b className="font-mono">{customResult.name} {customResult.type}</b>
-                    {statusBadge(customResult.status)}
-                    <span className="text-xs text-slate-500">
-                      {rcodeName(customResult.rcode)}
-                      {customResult.ms !== undefined && ` · ${customResult.ms} ms`}
-                      {customResult.ad ? ' · AD ✓' : ''}
-                    </span>
-                    <button type="button" className={`${ghostBtn} no-print ml-auto`}
-                      onClick={() => openRaw(`Custom resolver — ${customResult.name} ${customResult.type}`, customResult.raw)}>
-                      <Braces className="h-3.5 w-3.5" /> Raw JSON
-                    </button>
-                  </p>
-                  <ul className="mt-2 space-y-1.5">
-                    {customResult.answers.map((a, i) => (
-                      <li key={i} className="flex flex-wrap gap-2 bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-2">
-                        <code className="flex-1 min-w-0 text-xs sm:text-sm font-mono text-slate-800 break-all">{a.data}</code>
-                        <span className="text-[11px] text-slate-500">TTL {formatTtl(a.ttl)}</span>
-                      </li>
-                    ))}
-                    {customResult.answers.length === 0 && (
-                      <li className="text-sm text-slate-500">No {customResult.type} records in the answer.</li>
-                    )}
-                  </ul>
-                </div>
-              )}
-            </section>
-          )}
         </>
       )}
 
@@ -1412,7 +1101,7 @@ export function DnsLabPage({ initialDomain, fallbackDomain = '', onBack }: {
                 </button>
                 <button ref={closeRef} type="button" aria-label="Close"
                   onClick={closeRaw}
-                  className="grid place-items-center h-10 w-10 shrink-0 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer">
+                  className="grid place-items-center h-11 w-11 shrink-0 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer">
                   <X className="h-5 w-5" />
                 </button>
               </span>

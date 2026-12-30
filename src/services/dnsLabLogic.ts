@@ -2,7 +2,7 @@
    Honesty rules: unknown never counts as pass; a takeover "risk" is never
    a definite verdict; DNSSEC "validated" needs AD flag + DS/DNSKEY. */
 import {
-  classifyIpAddress, isPrivateIpAddress, normalizeIpAddress, normalizeAnswerSet,
+  classifyIpAddress, isPrivateIpAddress, normalizeIpAddress,
   normalizeTxtRecord, sanitizeInput,
 } from './proLogic.ts';
 
@@ -152,7 +152,6 @@ export interface HealthInput {
   /** Optional honest SPF detail (e.g. ~all softfail, unknown count). */
   spfDetail?: string;
   dmarcStatus: CheckStatus;
-  wwwStatus: CheckStatus;
   wildcard: boolean | null;        // true = wildcard ON (warn)
 }
 
@@ -165,7 +164,7 @@ export function dnsHealthScore(input: HealthInput): {
     const labels: [string, string, number][] = [
       ['ns', 'Nameservers', 15], ['soa', 'SOA record', 10], ['ttl', 'TTL sanity', 10],
       ['ipv6', 'IPv6 (AAAA)', 10], ['dnssec', 'DNSSEC', 15], ['caa', 'CAA record', 10],
-      ['spf', 'SPF', 10], ['dmarc', 'DMARC', 10], ['www', 'www consistency', 5],
+      ['spf', 'SPF', 10], ['dmarc', 'DMARC', 10],
       ['wildcard', 'Wildcard DNS', 5],
     ];
     return {
@@ -228,10 +227,6 @@ export function dnsHealthScore(input: HealthInput): {
     input.dmarcStatus === 'pass' ? 'DMARC enforcing (quarantine/reject).'
       : input.dmarcStatus === 'warn' ? 'DMARC monitoring only or invalid.'
       : input.dmarcStatus === 'fail' ? 'No DMARC record.' : 'DMARC status unknown.');
-  add('www', 'www consistency', 5, input.wwwStatus,
-    input.wwwStatus === 'pass' ? 'www resolves consistently with root.'
-      : input.wwwStatus === 'warn' ? 'www missing or answers differ from root (CDN may legitimately differ).'
-      : input.wwwStatus === 'fail' ? 'www does not resolve.' : 'www status unknown.');
 
   if (input.wildcard === null) add('wildcard', 'Wildcard DNS', 5, 'unknown', 'Wildcard probe failed — unknown.');
   else add('wildcard', 'Wildcard DNS', 5, input.wildcard ? 'warn' : 'pass',
@@ -243,14 +238,14 @@ export function dnsHealthScore(input: HealthInput): {
   const earned = known.reduce((a, c) => a + c.points, 0);
   const available = known.reduce((a, c) => a + c.max, 0);
   // Rescaling 1 known check to 100/100 invents confidence. Below half the
-  // total weight known, the honest score is null ("not enough data").
+  // total weight (95) known, the honest score is null ("not enough data").
   const subdomain = input.domain ? isLikelySubdomain(input.domain) : false;
   return {
-    score: available < 50 ? null : Math.round((earned / available) * 100),
+    score: available < 48 ? null : Math.round((earned / available) * 100),
     earned, available,
     unknownCount: checks.length - known.length,
     knownCount: known.length,
-    partial: available < 100,
+    partial: available < 95,
     caveat: subdomain
       ? 'This looks like a subdomain — NS, SOA, SPF and DMARC are judged at the apex domain, so this score understates the real setup. Test the apex domain for the true health score.'
       : null,
@@ -511,23 +506,6 @@ export function parseTagRecord(record: string): Record<string, string> {
   return tags;
 }
 
-/* ---------------- www consistency ---------------- */
-export function wwwConsistency(input: {
-  rootA: string[] | null; wwwA: string[] | null; wwwCname: string[] | null;
-  domain: string;
-}): CheckStatus {
-  const { rootA, wwwA, wwwCname, domain } = input;
-  if (wwwA === null && wwwCname === null) return 'unknown';
-  const cnameToRoot = (wwwCname || []).some(
-    (c) => c.toLowerCase().replace(/\.$/, '') === domain.toLowerCase().replace(/\.$/, ''),
-  );
-  if (cnameToRoot) return 'pass';
-  if ((wwwA || []).length === 0 && (wwwCname || []).length === 0) return 'fail';
-  if (rootA === null) return 'unknown';
-  if (rootA.length === 0) return 'warn';
-  return normalizeAnswerSet(rootA) === normalizeAnswerSet(wwwA || []) ? 'pass' : 'warn';
-}
-
 /* ---------------- Reverse DNS / FCrDNS ---------------- */
 export function reverseDnsName(ip: string): string | null {
   const v = String(ip || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -571,51 +549,6 @@ export function fcrdnsVerdict(
   const target = normalizeIpAddress(ip);
   if (forwardIps.some((f) => normalizeIpAddress(f) === target)) return 'match';
   return forwardComplete ? 'mismatch' : 'unknown';
-}
-
-/* ---------------- Speed race math ---------------- */
-export function median(values: number[]): number | null {
-  const clean = values.filter((v) => Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
-  if (!clean.length) return null;
-  const mid = Math.floor(clean.length / 2);
-  return clean.length % 2 ? clean[mid] : (clean[mid - 1] + clean[mid]) / 2;
-}
-
-export interface SpeedEntry {
-  resolver: string; samples: number[]; errors: number; medianMs: number | null;
-  /** Honest note: nonce-label timing + cached/implausible flag. UI shows it. */
-  note?: string;
-  /** Median <5ms over the public internet is implausible as a fresh
-   *  lookup — almost certainly a cached answer. Flagged, not hidden. */
-  cachedLikely?: boolean;
-  /** 'nonce-label' = unique random label per sample (cache-bust;
-   *  measures NXDOMAIN/wildcard resolution, labelled as such). */
-  queryMode?: 'nonce-label' | 'cached-name';
-}
-
-/** Pure note builder for a speed-race entry (testable). */
-export function speedEntryNote(
-  medianMs: number | null,
-  queryMode: SpeedEntry['queryMode'] = 'nonce-label',
-): { note: string; cachedLikely: boolean } {
-  const cachedLikely = medianMs !== null && medianMs < 5;
-  const base = queryMode === 'nonce-label'
-    ? 'Unique nonce label per sample (cache-bust; NXDOMAIN/wildcard timing, not a cached A record).'
-    : 'Repeated name — resolver cache may answer.';
-  return {
-    cachedLikely,
-    note: cachedLikely
-      ? `${base} Median under 5ms is implausible for a fresh public lookup — likely cached, treat with caution.`
-      : base,
-  };
-}
-export function rankSpeed(entries: SpeedEntry[]): SpeedEntry[] {
-  return [...entries].sort((a, b) => {
-    if (a.medianMs === null && b.medianMs === null) return 0;
-    if (a.medianMs === null) return 1;
-    if (b.medianMs === null) return -1;
-    return a.medianMs - b.medianMs;
-  });
 }
 
 /* ---------------- Last-domain restore (same session) ---------------- */
@@ -665,164 +598,4 @@ export function resolveDnsLabInitial(input: {
   const fb = sanitizeInput(String(input.fallback || ''));
   if (fb.isDomain || fb.isIP) return { value: fb.clean, source: 'fallback', autoRun: true };
   return { value: '', source: 'none', autoRun: false };
-}
-
-/* ---------------- Snapshots ---------------- */
-export const SNAPSHOT_KEY = 'checkhost_dns_snapshots_v1';
-export interface DnsSnapshot {
-  domain: string; at: number;
-  records: Record<string, string[]>;
-}
-export function makeSnapshot(
-  domain: string,
-  records: Record<string, string[]>,
-  at = Date.now(),
-): DnsSnapshot {
-  const clean: Record<string, string[]> = {};
-  const entries = records && typeof records === 'object' && !Array.isArray(records)
-    ? Object.entries(records).slice(0, 32) : [];
-  for (const [type, values] of entries) {
-    if (!Array.isArray(values)) continue; // corrupt type must not nuke the rest
-    const vals = [...new Set(
-      values
-        .filter((v): v is string => typeof v === 'string')
-        .map((v) => v.trim().slice(0, 1024))
-        .filter(Boolean),
-    )].sort();
-    if (vals.length) clean[String(type).toUpperCase().slice(0, 16)] = vals.slice(0, 100);
-  }
-  return {
-    domain: String(domain || '').trim().toLowerCase().slice(0, 253),
-    at: Number.isFinite(at) && at > 0 ? at : Date.now(),
-    records: clean,
-  };
-}
-
-/** A snapshot of nothing (NXDOMAIN / all-error) compares as "no changes"
- *  later — misleading. UI should refuse to save when this is false. */
-export function snapshotHasRecords(records: Record<string, string[]>): boolean {
-  return Object.values(records || {}).some(
-    (values) => Array.isArray(values) && values.some((v) => typeof v === 'string' && v.trim()),
-  );
-}
-
-/** Corrupt-storage safe snapshot parsing. */
-export function parseSnapshots(raw: string | null): DnsSnapshot[] {
-  if (!raw) return [];
-  try {
-    const data = JSON.parse(raw);
-    if (!Array.isArray(data)) return [];
-    const out: DnsSnapshot[] = [];
-    for (const entry of data) {
-      // Salvage per record: one corrupt entry never nukes valid snapshots.
-      try {
-        if (!entry || typeof entry.domain !== 'string' || !entry.domain.trim()) continue;
-        if (typeof entry.at !== 'number' || !Number.isFinite(entry.at)) continue;
-        if (!entry.records || typeof entry.records !== 'object' || Array.isArray(entry.records)) continue;
-        const snap = makeSnapshot(entry.domain, entry.records, entry.at);
-        if (snap.domain) out.push(snap);
-      } catch { /* skip corrupt entry */ }
-      if (out.length >= 20) break; // max 20 enforced on load too
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-export interface SnapshotDiffRow {
-  type: string; added: string[]; removed: string[];
-}
-export function diffSnapshots(older: DnsSnapshot, newer: DnsSnapshot): {
-  rows: SnapshotDiffRow[]; changedTypes: number; identical: boolean;
-} {
-  const types = [...new Set([...Object.keys(older.records), ...Object.keys(newer.records)])].sort();
-  const rows: SnapshotDiffRow[] = [];
-  for (const type of types) {
-    const before = new Set((older.records[type] || []).map((v) => normalizeAnswerSet([v])));
-    const after = new Set((newer.records[type] || []).map((v) => normalizeAnswerSet([v])));
-    const dedupe = (values: string[], exclude: Set<string>) => {
-      const seen = new Set<string>();
-      return values.filter((v) => {
-        const key = normalizeAnswerSet([v]);
-        if (exclude.has(key) || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-    };
-    const added = dedupe(newer.records[type] || [], before);
-    const removed = dedupe(older.records[type] || [], after);
-    if (added.length || removed.length) rows.push({ type, added, removed });
-  }
-  return { rows, changedTypes: rows.length, identical: rows.length === 0 };
-}
-
-/* ---------------- Custom resolver ---------------- */
-export function validateCustomResolver(raw: string): { ok: true; url: string } | { ok: false; error: string } {
-  const value = String(raw || '').trim();
-  if (!value) return { ok: false, error: 'Enter a DoH JSON endpoint URL.' };
-  let url: URL;
-  try { url = new URL(value); } catch { return { ok: false, error: 'That is not a valid URL.' }; }
-  if (url.protocol !== 'https:') {
-    return { ok: false, error: 'Endpoint must use https:// (browsers block http from this page).' };
-  }
-  if (url.username || url.password) {
-    return { ok: false, error: 'Remove credentials from the URL — never paste secrets here.' };
-  }
-  if (isBlockedResolverHost(url.hostname)) {
-    return {
-      ok: false,
-      error: 'That endpoint is on a private/loopback/LAN address. Use a public DoH resolver instead.',
-    };
-  }
-  return { ok: true, url: url.toString() };
-}
-
-export function customResolverUrl(base: string, name: string, type: string): string {
-  const url = new URL(base);
-  url.searchParams.set('name', name);
-  url.searchParams.set('type', type);
-  return url.toString();
-}
-
-/** Loopback / LAN / private / reserved hosts are never valid public DoH
- *  endpoints here — blocking them stops "paste this resolver" LAN probing. */
-export function isBlockedResolverHost(hostname: string): boolean {
-  const host = String(hostname || '').trim().toLowerCase()
-    .replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (!host) return true;
-  if (host === 'localhost' || host.endsWith('.localhost') ||
-      host.endsWith('.local') || host.endsWith('.internal') ||
-      host.endsWith('.home.arpa')) return true;
-  // IPv4-mapped IPv6, e.g. ::ffff:127.0.0.1 / ::ffff:7f00:1
-  const mapped = host.match(/^::ffff:(.+)$/);
-  if (mapped) {
-    const tail = mapped[1];
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(tail)) return isBlockedResolverHost(tail);
-    const hex = tail.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (hex) {
-      const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
-      return isBlockedResolverHost(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-    }
-    return true;
-  }
-  if (host.includes(':')) {
-    // Numeric-group classification: expanded forms (2001:0db8:0000:…)
-    // must not slip past prefix regexes. Only public unicast is allowed.
-    return classifyIpAddress(host) !== 'public';
-  }
-  const v4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    if (isPrivateIpAddress(host)) return true;
-    if (a === 0 || a >= 240) return true;               // software / reserved / broadcast
-    if (a === 192 && b === 0) return true;              // 192.0.0.0/24 + TEST-NET-1
-    if (a === 198 && (b === 18 || b === 19 || b === 51)) return true; // benchmark / TEST-NET-2
-    if (a === 203 && b === 0) return true;              // TEST-NET-3
-    return false;
-  }
-  // Bare integer / hex host forms (2130706433, 0x7f000001) — URL parsing
-  // usually normalises these, but never trust a non-dotted numeric host.
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return true;
-  return false;
 }

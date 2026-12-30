@@ -155,25 +155,16 @@ export function DomainDNSCard({
     }
   };
 
-  const faviconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dnsData.domain)}&sz=64`;
-
   return (
     <div 
       id="domain-dns-card"
-      className="rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden flex flex-col transition-all hover:shadow-md"
+      className="glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm overflow-hidden flex flex-col transition-all hover:shadow-md min-w-0"
     >
       {/* Top Header */}
       <div className="p-5 sm:p-6 bg-slate-50/70 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
-          <div className="relative">
-            <img 
-              src={faviconUrl} 
-              alt="" aria-hidden="true"
-              className="h-10 w-10 rounded-xl p-1.5 bg-white border border-slate-200 shadow-xs object-contain"
-              onError={(e) => {
-                (e.target as HTMLElement).style.display = 'none';
-              }}
-            />
+          <div className="btn-gradient grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white shadow-md shadow-violet-500/25" aria-hidden="true">
+            <Globe2 className="h-5 w-5" />
           </div>
           <div>
             <div className="flex items-center gap-2">
@@ -211,7 +202,7 @@ export function DomainDNSCard({
           <button
             id="copy-zone-file-btn"
             onClick={handleCopyZoneFile}
-            className="inline-flex min-h-10 items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+            className="inline-flex min-h-11 items-center gap-1.5 px-3 rounded-lg bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
             title={L('Copy formatted DNS records', 'সাজানো DNS রেকর্ড কপি করুন')}
           >
             {copiedZone ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-500" />}
@@ -222,7 +213,7 @@ export function DomainDNSCard({
             href={`https://${dnsData.domain}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="print-link inline-flex min-h-10 items-center gap-1 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors"
+            className="print-link inline-flex min-h-11 items-center gap-1 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shadow-xs transition-colors"
           >
             <span>{L('Visit Site', 'সাইটে যান')}</span>
             <ExternalLink className="h-3.5 w-3.5 text-white/80" />
@@ -251,7 +242,7 @@ export function DomainDNSCard({
               setActiveTab(tabs[next].id);
               document.querySelector<HTMLElement>(`[data-dns-tab="${tabs[next].id}"]`)?.focus();
             }}
-            className={`px-2.5 min-h-10 text-xs font-medium rounded-t-lg shrink-0 transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+            className={`px-2.5 min-h-11 text-xs font-medium rounded-t-lg shrink-0 transition-all border-b-2 whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
               activeTab === t.id
                 ? 'border-blue-600 text-blue-600 font-bold bg-blue-50/50'
                 : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50'
@@ -309,7 +300,7 @@ export function DomainDNSCard({
                       <div className="flex items-center gap-1">
                         <button
                           onClick={() => handleCopy(ip, `a-${idx}`)}
-                          className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                          className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                           title={L('Copy IP', 'IP কপি করুন')} aria-label={L('Copy IP', 'IP কপি করুন')}
                         >
                           {copiedKey === `a-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -346,7 +337,7 @@ export function DomainDNSCard({
                       <span className="break-all min-w-0">{ip}</span>
                       <button
                         onClick={() => handleCopy(ip, `aaaa-${idx}`)}
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
                         title={L('Copy IPv6', 'IPv6 কপি করুন')} aria-label={L('Copy IPv6', 'IPv6 কপি করুন')}
                       >
                         {copiedKey === `aaaa-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -385,7 +376,7 @@ export function DomainDNSCard({
                       </div>
                       <button
                         onClick={() => handleCopy(m.host, `mx-${idx}`)}
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                         title={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')} aria-label={L('Copy Mail Server', 'মেইল সার্ভার কপি করুন')}
                       >
                         {copiedKey === `mx-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -415,7 +406,7 @@ export function DomainDNSCard({
                       </div>
                       <button
                         onClick={() => handleCopy(ns, `ns-${idx}`)}
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer"
                         title={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')} aria-label={L('Copy Nameserver', 'নেমসার্ভার কপি করুন')}
                       >
                         {copiedKey === `ns-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -442,7 +433,7 @@ export function DomainDNSCard({
                       <span className="break-all min-w-0">{txt}</span>
                       <button
                         onClick={() => handleCopy(txt, `txt-${idx}`)}
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0 mt-0.5"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0 mt-0.5"
                         title={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')} aria-label={L('Copy TXT record', 'TXT রেকর্ড কপি করুন')}
                       >
                         {copiedKey === `txt-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -469,7 +460,7 @@ export function DomainDNSCard({
                       <span className="break-all min-w-0">{alias}</span>
                       <button
                         onClick={() => handleCopy(alias, `cname-${idx}`)}
-                        className="grid h-10 w-10 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
+                        className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-white text-slate-500 hover:text-slate-800 border border-transparent hover:border-slate-200 transition-all cursor-pointer shrink-0"
                         title={L('Copy alias', 'অ্যালিয়াস কপি করুন')} aria-label={L('Copy alias', 'অ্যালিয়াস কপি করুন')}
                       >
                         {copiedKey === `cname-${idx}` ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}

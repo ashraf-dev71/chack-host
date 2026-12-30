@@ -221,7 +221,7 @@ export function CompareCard({ current, currentQuery, lang = 'en' }: CompareCardP
   };
 
   return (
-    <section className={`rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 ${left && right ? '' : 'no-print'}`}>
+    <section className={`glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0 ${left && right ? '' : 'no-print'}`}>
       <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
         <GitCompareArrows className="h-5 w-5 text-indigo-600" />
         {L('Compare with another host', 'অন্য হোস্টের সাথে তুলনা')}

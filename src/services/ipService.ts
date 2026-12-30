@@ -1,4 +1,4 @@
-import type { IPDetails, CloudflareTrace, LatencyTestResult, ClientDeviceInfo, DomainDNSData, BulkLiteResult } from '../types.ts';
+import type { IPDetails, CloudflareTrace, LatencyTestResult, DomainDNSData, BulkLiteResult } from '../types.ts';
 import {
   dedupeInFlight, dohJsonQuery, fetchDnsSecurity, fetchRdap, fetchWithTimeout,
   parseCaaRecord, parseSoaRecord, parseSrvRecord, withCallerAbort,
@@ -7,7 +7,7 @@ import {
   buildSecuritySignals, callingCodeForCountry, classifyIpAddress,
   currencyCodeForCountry, isNullMx, isValidIpv6, LookupError,
   nonPublicIpMessage, normalizeIpAddress, normalizeTxtRecords, parseAsnNumber,
-  parseUserAgent, sanitizeInput,
+  sanitizeInput,
 } from './proLogic.ts';
 
 export { sanitizeInput, isValidIpv6 } from './proLogic.ts';
@@ -999,108 +999,52 @@ export async function fetchBulkLite(
   };
 }
 
-/** Bulk lite for many queries, bounded concurrency (default 4). */
-export async function fetchBulkLiteMany(
-  queries: string[],
-  opts: { signal?: AbortSignal; concurrency?: number } = {},
-): Promise<BulkLiteResult[]> {
-  const concurrency = Math.max(1, Math.min(8, opts.concurrency ?? 4));
-  const results: BulkLiteResult[] = new Array(queries.length);
-  let next = 0;
-  const workers = Array.from({ length: Math.min(concurrency, queries.length) }, async () => {
-    while (next < queries.length) {
-      const index = next++;
-      results[index] = await fetchBulkLite(queries[index], opts.signal);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
-
 /**
- * Perform real latency measurements to Cloudflare and Google
+ * Latency to the Cloudflare edge only (one trace request, reused when
+ * fresh). No second-provider probe — data diet.
  */
 export async function measureLatencies(
   signal?: AbortSignal,
 ): Promise<LatencyTestResult> {
-  // Cloudflare: reuse the trace latency when fresh (<60s) instead of a
-  // second fetch; otherwise one trace fetch (single endpoint + fallback
-  // inside fetchCloudflareTrace) doubles as the measurement.
-  const cloudflare = (async (): Promise<{ ms: number | null; note: string }> => {
-    const cachedTrace = getCachedCloudflareTrace();
-    if (cachedTrace?.latencyMs !== undefined) {
-      return { ms: cachedTrace.latencyMs, note: 'Reused from Cloudflare trace (under 60s old).' };
+  const cachedTrace = getCachedCloudflareTrace();
+  if (cachedTrace?.latencyMs !== undefined) {
+    return {
+      cloudflareLatency: cachedTrace.latencyMs, status: 'completed',
+      lastChecked: new Date().toLocaleTimeString(),
+      cloudflareNote: 'Reused from Cloudflare trace (under 60s old).',
+    };
+  }
+  try {
+    const trace = await fetchCloudflareTrace({ signal });
+    if (trace?.latencyMs !== undefined) {
+      return {
+        cloudflareLatency: trace.latencyMs, status: 'completed',
+        lastChecked: new Date().toLocaleTimeString(),
+        cloudflareNote: 'Measured via Cloudflare trace.',
+      };
     }
-    try {
-      const trace = await fetchCloudflareTrace({ signal });
-      if (trace?.latencyMs !== undefined) {
-        return { ms: trace.latencyMs, note: 'Measured via Cloudflare trace.' };
-      }
-    } catch (e: any) {
-      if (signal?.aborted) throw e;
-    }
-    try {
-      const t0 = performance.now();
-      await fetchWithTimeout('https://cloudflare.com/favicon.ico?_=' + Date.now(), 4000, {
-        mode: 'no-cors',
-        cache: 'no-store',
-      }, signal);
-      return { ms: Math.round(performance.now() - t0), note: 'Measured via Cloudflare favicon probe.' };
-    } catch (e: any) {
-      if (signal?.aborted) throw e;
-      return { ms: null, note: 'Cloudflare unreachable — latency unknown.' };
-    }
-  })();
-  const google = (async (): Promise<{ ms: number | null; note: string }> => {
-    try {
-      const t0 = performance.now();
-      await fetchWithTimeout('https://dns.google/resolve?name=example.com&type=A&_=' + Date.now(), 4000, {
-        cache: 'no-store',
-      }, signal);
-      return { ms: Math.round(performance.now() - t0), note: 'Measured via Google DoH (cache-busted).' };
-    } catch (e: any) {
-      if (signal?.aborted) throw e;
-      return { ms: null, note: 'Google DoH unreachable — latency unknown.' };
-    }
-  })();
-  const [cf, goog] = await Promise.all([cloudflare, google]);
-  return {
-    cloudflareLatency: cf.ms,
-    googleLatency: goog.ms,
-    status: cf.ms !== null || goog.ms !== null ? 'completed' : 'failed',
-    lastChecked: new Date().toLocaleTimeString(),
-    cloudflareNote: cf.note,
-    googleNote: goog.note,
-  };
-}
-
-/**
- * Gather client device diagnostics directly from navigator and screen
- */
-export function getClientDeviceInfo(): ClientDeviceInfo {
-  const nav = typeof navigator !== 'undefined' ? navigator : ({} as any);
-  const ua = nav.userAgent || '';
-
-  const { browser, os } = parseUserAgent(ua);
-
-  const screenResolution = typeof window !== 'undefined'
-    ? `${window.screen.width} × ${window.screen.height} (${window.devicePixelRatio}x)`
-    : 'Unknown';
-
-  const connection = (nav as any).connection || (nav as any).mozConnection || (nav as any).webkitConnection;
-
-  return {
-    browser,
-    os,
-    screenResolution,
-    language: nav.language || 'Unknown',
-    platform: nav.platform || 'Unknown',
-    // No Network Information API = unknown. Never invent 'Broadband / Cellular'.
-    connectionType: connection?.effectiveType || connection?.type || undefined,
-    downlink: connection?.downlink,
-    rtt: connection?.rtt,
-    online: nav.onLine !== false,
-  };
+  } catch (e: any) {
+    if (signal?.aborted) throw e;
+  }
+  try {
+    const t0 = performance.now();
+    await fetchWithTimeout('https://cloudflare.com/favicon.ico?_=' + Date.now(), 4000, {
+      mode: 'no-cors',
+      cache: 'no-store',
+    }, signal);
+    return {
+      cloudflareLatency: Math.round(performance.now() - t0), status: 'completed',
+      lastChecked: new Date().toLocaleTimeString(),
+      cloudflareNote: 'Measured via Cloudflare favicon probe.',
+    };
+  } catch (e: any) {
+    if (signal?.aborted) throw e;
+    return {
+      cloudflareLatency: null, status: 'failed',
+      lastChecked: new Date().toLocaleTimeString(),
+      cloudflareNote: 'Cloudflare unreachable — latency unknown.',
+    };
+  }
 }
 
 /**

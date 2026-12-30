@@ -1,20 +1,19 @@
 /* DNS Lab fetching — real DoH JSON queries only, no invented data.
    Primary resolver Cloudflare (AD flag + DNSKEY/RRSIG visible), Google
-   fallback on network/HTTP failure. Propagation/speed use the same four
-   CORS-verified resolvers as the dashboard: Google, Cloudflare, AliDNS,
-   DNS.SB. Quad9 has no browser JSON API and is not claimed. */
+   fallback on network/HTTP failure. Propagation uses four CORS-verified
+   resolvers: Google, Cloudflare, AliDNS, DNS.SB. Quad9 has no browser
+   JSON API and is not claimed. */
 import { fetchWithTimeout, DKIM_SELECTORS, DOH_RESOLVERS, dohJsonQuery } from './proService.ts';
 import { parseDkimRecordInfo, parseDmarc, parseSpf, propagationVerdict } from './proLogic.ts';
 import {
   DNS_RECORD_TYPES, parseDohResponse, randomLabel, wildcardVerdictMulti, caaRestrictsIssuance,
   danglingCnameRisk, countSpfLookups, findSpfRecord, findSpfRecords, isLikelySubdomain, parseTagRecord,
-  reverseDnsName, fcrdnsVerdict, median, rankSpeed, dnssecVerdict, speedEntryNote,
-  wwwConsistency, dnsHealthScore, customResolverUrl,
-  type DohResult, type SpeedEntry, type CheckStatus, type DanglingRisk,
+  reverseDnsName, fcrdnsVerdict, dnssecVerdict, dnsHealthScore,
+  type DohResult, type CheckStatus, type DanglingRisk,
 } from './dnsLabLogic.ts';
 
-/** Same array object as the dashboard's DOH_RESOLVERS — one resolver
- *  set, one verdict logic, no dashboard-vs-Lab contradiction. */
+/** Same array object as proService DOH_RESOLVERS — one resolver set,
+ *  one verdict logic everywhere. */
 export const LAB_RESOLVERS = DOH_RESOLVERS;
 
 /* A timeout inside fetchWithTimeout also surfaces as AbortError — that is
@@ -259,55 +258,6 @@ export async function fetchPropagationDetailed(
   };
 }
 
-export async function fetchSpeedRace(
-  domain: string, signal?: AbortSignal, samplesPerResolver = 3,
-): Promise<SpeedEntry[]> {
-  const entries = await Promise.all(LAB_RESOLVERS.map(async (resolver): Promise<SpeedEntry> => {
-    const samples: number[] = [];
-    let errors = 0;
-    for (let i = 0; i < samplesPerResolver; i++) {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      // Cache-bust: a unique nonce label per sample, so the resolver
-      // cannot answer from cache (the old race showed cached ~3ms).
-      // This measures NXDOMAIN/wildcard resolution for a fresh name —
-      // labelled honestly in the entry note, not sold as A-record time.
-      const nonceName = `${randomLabel()}.${domain}`;
-      const started = performance.now();
-      try {
-        const r = await dohFrom(resolver, nonceName, 'A', signal, 6000);
-        if (r.status === 'error') errors++;
-        else samples.push(Math.round(performance.now() - started));
-      } catch (e: any) {
-        if (isAbort(e, signal)) throw e;
-        errors++;
-      }
-    }
-    const medianMs = median(samples);
-    const { note, cachedLikely } = speedEntryNote(medianMs, 'nonce-label');
-    return {
-      resolver: resolver.name, samples, errors, medianMs,
-      note, cachedLikely, queryMode: 'nonce-label' as const,
-    };
-  }));
-  return rankSpeed(entries);
-}
-
-export interface HostCompareRow {
-  host: string; a: string[] | null; aaaa: string[] | null; cname: string[] | null;
-}
-export async function fetchHostCompare(
-  domain: string, signal?: AbortSignal,
-): Promise<HostCompareRow[]> {
-  const hosts = [domain, `www.${domain}`, `mail.${domain}`];
-  return Promise.all(hosts.map(async (host) => {
-    const [a, aaaa, cname] = await Promise.all([
-      dohQuery(host, 'A', signal), dohQuery(host, 'AAAA', signal), dohQuery(host, 'CNAME', signal),
-    ]);
-    const vals = (r: DohResult) => (r.status === 'error' ? null : r.answers.map((x) => x.data));
-    return { host, a: vals(a), aaaa: vals(aaaa), cname: vals(cname) };
-  }));
-}
-
 export interface ReverseRow {
   ip: string; ptrName: string | null; ptrHosts: string[] | null;
   forwardIps: string[] | null; verdict: 'match' | 'mismatch' | 'no-ptr' | 'unknown';
@@ -366,8 +316,6 @@ export interface DnsLabResult {
   };
   health: ReturnType<typeof dnsHealthScore>;
   propagation: Awaited<ReturnType<typeof fetchPropagationDetailed>>;
-  speed: SpeedEntry[];
-  hostCompare: HostCompareRow[];
   reverse: ReverseRow[];
 }
 
@@ -388,13 +336,11 @@ export async function fetchDnsLab(
   const probeName = `${randomLabel()}.${domain}`;
   const nxdomain = records.A.status === 'nxdomain' || records.NS.status === 'nxdomain';
   let email: EmailDeep;
-  let hostCompare: HostCompareRow[];
   let propagation: Awaited<ReturnType<typeof fetchPropagationDetailed>>;
-  let speed: SpeedEntry[];
   let wildcard: boolean | null;
   if (nxdomain) {
-    // Nonexistent domain: skip email/host-compare/speed/wildcard queries
-    // entirely (data diet + no meaningless verdicts). Propagation still
+    // Nonexistent domain: skip email/wildcard queries entirely (data
+    // diet + no meaningless verdicts). Propagation still
     // runs so the user sees every resolver agree it does not exist.
     onStage?.('Domain does not exist — checking propagation…');
     const naTag: TagStatusResult = {
@@ -417,25 +363,18 @@ export async function fetchDnsLab(
       },
       bimi: naTag, mtaSts: naTag, tlsRpt: naTag,
     };
-    hostCompare = [domain, `www.${domain}`, `mail.${domain}`]
-      .map((host) => ({ host, a: null, aaaa: null, cname: null }));
-    speed = [];
     wildcard = null;
     propagation = await fetchPropagationDetailed(domain, 'A', signal);
   } else {
-    onStage?.('Checking email DNS, wildcard and host variants…');
-    const [emailResult, wildcardProbes, hostCompareResult, propagationResult, speedResult] =
+    onStage?.('Checking email DNS and wildcard…');
+    const [emailResult, wildcardProbes, propagationResult] =
       await Promise.all([
         fetchEmailDeep(domain, vals('TXT'), signal),
         Promise.all([dohQuery(probeName, 'A', signal), dohQuery(probeName, 'AAAA', signal)]),
-        fetchHostCompare(domain, signal),
         fetchPropagationDetailed(domain, 'A', signal),
-        fetchSpeedRace(domain, signal),
       ]);
     email = emailResult;
-    hostCompare = hostCompareResult;
     propagation = propagationResult;
-    speed = speedResult;
     wildcard = wildcardVerdictMulti(wildcardProbes);
   }
   if (nxdomain) {
@@ -463,12 +402,9 @@ export async function fetchDnsLab(
   }
 
   onStage?.('Checking CNAME targets and reverse DNS…');
-  // Dangling candidates: root + www + mail CNAMEs.
+  // Dangling candidates: root CNAMEs only.
   const cnameSources: { host: string; target: string }[] = [];
   for (const target of vals('CNAME') || []) cnameSources.push({ host: domain, target });
-  for (const row of hostCompare.slice(1)) {
-    for (const target of row.cname || []) cnameSources.push({ host: row.host, target });
-  }
   const dangling: DanglingCandidate[] = await Promise.all(
     cnameSources.slice(0, 6).map(async ({ host, target }) => {
       const cleanTarget = target.replace(/\.$/, '');
@@ -498,7 +434,6 @@ export async function fetchDnsLab(
   const verdict = nxdomain ? 'unknown' : dnssecVerdict({ dsCount, dnskeyCount, ad });
   const rrsigCount = Math.max(records.A.rrsigCount, records.DNSKEY.rrsigCount, records.DS.rrsigCount);
 
-  const wwwRow = hostCompare[1];
   const caa = caaRestrictsIssuance(vals('CAA'));
   const health = dnsHealthScore({
     nxdomain,
@@ -523,9 +458,6 @@ export async function fetchDnsLab(
     spfStatus: email.spf.status,
     spfDetail: email.spf.detail,
     dmarcStatus: email.dmarc.status,
-    wwwStatus: wwwConsistency({
-      rootA: vals('A'), wwwA: wwwRow?.a ?? null, wwwCname: wwwRow?.cname ?? null, domain,
-    }),
     wildcard,
   });
 
@@ -534,33 +466,6 @@ export async function fetchDnsLab(
     records, email, wildcard: nxdomain ? null : wildcard,
     wildcardProbeName: probeName, dangling,
     dnssec: { verdict, dsCount, dnskeyCount, ad, rrsigCount: nxdomain ? 0 : rrsigCount },
-    health, propagation, speed, hostCompare, reverse,
+    health, propagation, reverse,
   };
-}
-
-/** Custom DoH JSON endpoint query. Throws with an honest message on failure. */
-export async function fetchCustomResolver(
-  baseUrl: string, name: string, type: string, signal?: AbortSignal,
-): Promise<DohResult> {
-  const url = customResolverUrl(baseUrl, name, type);
-  const started = performance.now();
-  let res: Response;
-  try {
-    res = await fetchWithTimeout(url, 8000, {
-      headers: { accept: 'application/dns-json' },
-    }, signal);
-  } catch (e: any) {
-    if (isAbort(e, signal)) throw e;
-    throw new Error(
-      'Request failed — the endpoint may be down, may not allow browser access (CORS), or may not speak DoH JSON.',
-    );
-  }
-  if (!res.ok) throw new Error(`Endpoint returned HTTP ${res.status}.`);
-  let data: any;
-  try { data = await res.json(); } catch {
-    throw new Error('Endpoint did not return JSON — not a DoH JSON API.');
-  }
-  const parsed = parseDohResponse(data, name, type, 'Custom resolver');
-  parsed.ms = Math.round(performance.now() - started);
-  return parsed;
 }

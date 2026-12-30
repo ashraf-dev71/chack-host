@@ -5,22 +5,20 @@ import * as proService from '../src/services/proService.ts';
 import * as ipService from '../src/services/ipService.ts';
 import * as dnsLabLogic from '../src/services/dnsLabLogic.ts';
 import * as dnsLabService from '../src/services/dnsLabService.ts';
-import * as reportExport from '../src/services/reportExport.ts';
 import * as watchlist from '../src/services/watchlist.ts';
 
 const {
   classifyIpAddress, isPrivateIpAddress, parseSpf, parseDmarc, parseDkimRecord,
-  emailScore, normalizeAnswerSet, csvCell, parseAsnNumber, parseRdapDomain,
+  normalizeAnswerSet, csvCell, parseAsnNumber, parseRdapDomain,
   refreshSslInfo, propagationSummary,
 } = proLogic;
 const {
-  dohJsonQuery, fetchRdap, fetchSslInfo, fetchSubdomains, getCachedCt,
+  dohJsonQuery, fetchRdap, fetchSslInfo, getCachedCt,
   fetchWithTimeout, fetchDnsSecurity, clearDohCache, clearRdapCache, clearCtCache,
 } = proService;
 const { fetchIPDetails, fetchBulkLite, fetchCloudflareTrace, clearIPDetailsCache } = ipService;
-const { parseDohResponse, isBlockedResolverHost, caaRestrictsIssuance } = dnsLabLogic;
+const { parseDohResponse, caaRestrictsIssuance } = dnsLabLogic;
 const { fetchDnsLab, fetchReverse } = dnsLabService;
-const { buildMarkdownReport, reportCsvCell } = reportExport;
 const { worstDays, statusForEntry } = watchlist;
 
 let pass = 0;
@@ -66,11 +64,9 @@ check('expanded IPv6 classify on numeric groups', () => {
   assert.equal(classifyIpAddress('3fff:0000:0000:0000:0000:0000:0000:0001'), 'documentation');
   assert.equal(isPrivateIpAddress('fd00:0000:0000:0000:0000:0000:0000:0001'), true);
   assert.equal(isPrivateIpAddress('fe80:0000:0000:0000:0000:0000:0000:0001'), true);
-  assert.equal(isBlockedResolverHost('2001:0db8:0000:0000:0000:0000:0000:0001'), true);
-  assert.equal(isBlockedResolverHost('0100:0000:0000:0000:0000:0000:0000:0001'), true);
 });
 
-/* ---------- (5) SPF macros / redirect / exp-after-all / emailScore ---------- */
+/* ---------- (5) SPF macros / redirect / exp-after-all ---------- */
 check('SPF macros legal, redirect terminator, exp/redirect after all', () => {
   assert.equal(parseSpf(['v=spf1 exists:%{ir}.%{v}._spf.example.com -all']).status, 'pass');
   assert.equal(parseSpf(['v=spf1 include:%{d}._spf.example.com -all']).status, 'pass');
@@ -81,18 +77,6 @@ check('SPF macros legal, redirect terminator, exp/redirect after all', () => {
   assert.equal(parseSpf(['v=spf1 -all include:example.com']).status, 'warn');
   assert.equal(parseSpf(['v=spf1 exists:%{zz}.example.com -all']).status, 'warn');
   assert.equal(parseSpf(['v=spf1 a: -all']).status, 'warn');
-  const scored = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 redirect=_spf.example.com',
-    dmarcRecord: 'v=DMARC1; p=reject', dkimFound: true, ptrOk: true,
-  });
-  const spfItem = scored.items.find((i) => i.label === 'SPF');
-  assert.ok(spfItem.points >= 18, `redirect SPF points ${spfItem.points}`);
-  assert.doesNotMatch(spfItem.fix || '', /\+all/);
-  const noAll = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 include:example.com',
-    dmarcRecord: 'v=DMARC1; p=reject', dkimFound: true, ptrOk: true,
-  });
-  assert.doesNotMatch(noAll.items.find((i) => i.label === 'SPF').fix || '', /\+all lets anyone/);
 });
 
 /* ---------- (6) DKIM v= / p= base64 ---------- */
@@ -136,20 +120,6 @@ await acheck('CAA issue ";" = no CA authorized (detail)', async () => {
 });
 
 /* ---------- (15) mdCell / CSV guards ---------- */
-check('mdCell escapes <>&[]`; CSV guards leading-space formula', () => {
-  const md = buildMarkdownReport({
-    queriedDomain: 'x.example', ip: '1.2.3.4',
-    city: '<script>alert(1)</script> & [link](http://evil) `code` | pipe',
-  });
-  assert.doesNotMatch(md, /<script>/);
-  assert.match(md, /&lt;script&gt;/);
-  assert.match(md, /\\\[link\\\]/);
-  assert.match(md, /\\`code\\`/);
-  assert.equal(csvCell('  =2+5'), `"\'  =2+5"`);
-  assert.equal(csvCell('\t@SUM(A1)'), `"\'\t@SUM(A1)"`);
-  assert.equal(reportCsvCell(' +2+5'), `"\' +2+5"`);
-  assert.equal(csvCell('plain'), '"plain"');
-});
 
 /* ---------- (14) ASN parse/drop ---------- */
 check('parseAsnNumber range/shape', () => {
@@ -303,59 +273,7 @@ await acheck('RDAP cache 1h positive / negative + in-flight dedupe', async () =>
 });
 
 /* ---------- (2)+(13) CT cache poisoning, subdomain cap ---------- */
-await acheck('CT empty subdomains never poison cache; both-empty negative only', async () => {
-  clearCtCache?.();
-  // Spotter empty, crt.sh has names -> crt names win and cache.
-  globalThis.fetch = async (url) => {
-    const u = String(url);
-    if (u.includes('certspotter')) return jsonRes([]);
-    if (u.includes('crt.sh')) return jsonRes([{ name_value: 'www.poison.example\nmail.poison.example', issuer_name: 'CA', not_before: '2026-01-01 00:00:00', not_after: '2027-01-01 00:00:00' }]);
-    throw new Error('unexpected ' + u);
-  };
-  assert.deepEqual(await fetchSubdomains('poison.example'),
-    ['mail.poison.example', 'www.poison.example']);
 
-  // Spotter empty + crt failure = unknown, and a later retry can succeed.
-  let crtDown = true;
-  globalThis.fetch = async (url) => {
-    const u = String(url);
-    if (u.includes('certspotter')) return jsonRes([]);
-    if (u.includes('crt.sh')) {
-      if (crtDown) throw new Error('crt down');
-      return jsonRes([{ name_value: 'www.retry.example', issuer_name: 'CA', not_before: '2026-01-01 00:00:00', not_after: '2027-01-01 00:00:00' }]);
-    }
-    throw new Error('unexpected ' + u);
-  };
-  await assert.rejects(fetchSubdomains('retry.example'), /unknown/i);
-  crtDown = false;
-  assert.deepEqual(await fetchSubdomains('retry.example'), ['www.retry.example']);
-
-  // Both empty = negative cached: second call makes no fetch.
-  let calls = 0;
-  globalThis.fetch = async (url) => {
-    calls++;
-    return jsonRes([]);
-  };
-  assert.deepEqual(await fetchSubdomains('both-empty.example'), []);
-  const afterFirst = calls;
-  assert.deepEqual(await fetchSubdomains('both-empty.example'), []);
-  assert.equal(calls, afterFirst, 'both-empty negative cached');
-});
-
-await acheck('subdomains capped at 2000 with truncated flag', async () => {
-  clearCtCache?.();
-  const names = Array.from({ length: 2500 }, (_, i) => `h${i}.many.example`).join('\n');
-  globalThis.fetch = async (url) => {
-    const u = String(url);
-    if (u.includes('certspotter')) throw new Error('spotter down');
-    if (u.includes('crt.sh')) return jsonRes([{ name_value: names, issuer_name: 'CA', not_before: '2026-01-01 00:00:00', not_after: '2027-01-01 00:00:00' }]);
-    throw new Error('unexpected ' + u);
-  };
-  const subs = await fetchSubdomains('many.example');
-  assert.equal(subs.length, 2000);
-  assert.equal(subs.truncated, true);
-  assert.equal(getCachedCt('many.example')?.subdomainsTruncated, true);
-});
 
 /* ---------- (13) response size cap ---------- */
 await acheck('fetchWithTimeout caps response size', async () => {
@@ -562,8 +480,8 @@ await acheck('dangling: target A error + AAAA nodata = unknown risk', async () =
   assert.equal(lab.dangling[0].risk, 'unknown');
 });
 
-/* ---------- (9) DNS Lab NXDOMAIN skips email/host-compare/speed ---------- */
-await acheck('DNS Lab NXDOMAIN skips email, host-compare and speed queries', async () => {
+/* ---------- (9) DNS Lab NXDOMAIN skips email queries ---------- */
+await acheck('DNS Lab NXDOMAIN skips email queries', async () => {
   resetCaches();
   const names = [];
   globalThis.fetch = async (url) => {
@@ -573,8 +491,7 @@ await acheck('DNS Lab NXDOMAIN skips email, host-compare and speed queries', asy
   };
   const lab = await fetchDnsLab('nx-skip.example');
   assert.equal(lab.nxdomain, true);
-  assert.deepEqual(lab.speed, []);
-  assert.ok(lab.hostCompare.every((r) => r.a === null && r.aaaa === null && r.cname === null));
+  assert.ok(!('speed' in lab) && !('hostCompare' in lab));
   assert.ok(!names.some((n) => n.includes('_dmarc') || n.includes('_domainkey') ||
     n.startsWith('www.') || n.startsWith('mail.') || n.includes('checkhost-wildcard')),
     names.join(' | '));

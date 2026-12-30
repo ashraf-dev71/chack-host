@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  LayoutDashboard, Globe2, Network, ShieldCheck, ArrowLeftRight, ListChecks, Settings2,
-  FlaskConical, Bookmark, Calculator, X, Sun, Moon, Monitor, Languages, Gauge,
-  Map as MapIcon, Server, Sparkles,
+  LayoutDashboard, Globe2, Network, ShieldCheck, Settings2,
+  FlaskConical, X, Sun, Moon, Monitor, Languages, Gauge,
+  Server, Sparkles, Wrench,
 } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
 import { Logo } from './Logo';
@@ -10,18 +10,16 @@ import { preferredScrollBehavior, showToast, useDialogA11y } from './copyText';
 import type { ThemeChoice } from './Navbar';
 
 export const NAV_TARGETS = [
-  'dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'watchlist', 'subnet',
+  'dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'advanced',
 ] as const;
 
 /* ---- Persisted settings (shared keys; other surfaces may read them) ---- */
 export const SETTINGS_KEYS = {
   resolver: 'checkhost_default_resolver',
-  mapStyle: 'checkhost_map_style',
   reducedMotion: 'checkhost_reduced_motion',
 } as const;
 
 export type DefaultResolver = 'system' | 'cloudflare' | 'google';
-export type MapStyle = 'osm' | 'osm_hot' | 'opentopo' | 'esri_street' | 'satellite';
 export type ReducedMotionChoice = 'system' | 'reduce' | 'full';
 
 export function readSetting<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -49,13 +47,15 @@ interface SidebarProps {
   onOpenDnsLab?: () => void;
   onOpenSection?: (id: string) => void;
   onOpenSettings?: () => void;
+  /** Expand the collapsed Advanced tools section and scroll to it. */
+  onOpenAdvanced?: () => void;
 }
 
 /** Desktop sidebar (icon rail on laptop, full labels on xl) + mobile bottom nav.
  *  DNS is honestly unavailable until a domain lookup renders its card:
  *  clicking explains why and takes the user to the search box instead of
  *  silently doing nothing. Settings opens a real panel (see SettingsPanel). */
-export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLab, onOpenSection, onOpenSettings }: SidebarProps) {
+export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLab, onOpenSection, onOpenSettings, onOpenAdvanced }: SidebarProps) {
   const [active, setActive] = useState<string>('dashboard');
   const [online, setOnline] = useState<boolean>(() => navigator.onLine !== false);
 
@@ -76,16 +76,16 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
     'ডোমেইন খোঁজার পর DNS রেকর্ড দেখা যাবে — আগে একটি ডোমেইন খুঁজুন',
   );
 
+  // Desktop: Home / IP / DNS / SSL-WHOIS / DNS Lab / Advanced / Settings.
+  // Mobile bottom nav (below): Home / IP / DNS / Lab / Advanced only —
+  // Settings stays in the top navbar there.
   const items = [
     { id: 'dashboard', Icon: LayoutDashboard, label: t(lang, 'navDashboard'), short: lang === 'bn' ? 'হোম' : 'Home' },
     { id: 'ip-lookup', Icon: Globe2, label: t(lang, 'navIpLookup'), short: lang === 'bn' ? 'খোঁজ' : 'IP' },
     { id: 'dns', Icon: Network, label: t(lang, 'navDns'), short: 'DNS' },
-    { id: 'dns-lab', Icon: FlaskConical, label: t(lang, 'navDnsLab'), short: lang === 'bn' ? 'ল্যাব' : 'Lab' },
     { id: 'ssl-whois', Icon: ShieldCheck, label: t(lang, 'navSslWhois'), short: 'SSL' },
-    { id: 'compare', Icon: ArrowLeftRight, label: t(lang, 'navCompare'), short: lang === 'bn' ? 'তুলনা' : 'Compare' },
-    { id: 'bulk', Icon: ListChecks, label: t(lang, 'navBulk'), short: lang === 'bn' ? 'বাল্ক' : 'Bulk' },
-    { id: 'watchlist', Icon: Bookmark, label: t(lang, 'navWatchlist'), short: lang === 'bn' ? 'ওয়াচ' : 'Watch' },
-    { id: 'subnet', Icon: Calculator, label: t(lang, 'navSubnet'), short: lang === 'bn' ? 'সাবনেট' : 'Subnet' },
+    { id: 'dns-lab', Icon: FlaskConical, label: t(lang, 'navDnsLab'), short: lang === 'bn' ? 'ল্যাব' : 'Lab' },
+    { id: 'advanced', Icon: Wrench, label: t(lang, 'navAdvanced'), short: lang === 'bn' ? 'অ্যাডভান্সড' : 'Advanced' },
     { id: 'settings', Icon: Settings2, label: t(lang, 'navSettings'), short: lang === 'bn' ? 'সেটিংস' : 'Settings' },
   ];
 
@@ -125,6 +125,7 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
 
   const go = (id: string) => {
     if (id === 'settings') { onOpenSettings?.(); return; }
+    if (id === 'advanced') { setActive(id); onOpenAdvanced?.(); return; }
     if (id === 'dns-lab') { setActive(id); onOpenDnsLab?.(); return; }
     if (id === 'dns' && !hasDns) {
       showToast(dnsReason, { kind: 'info' });
@@ -182,7 +183,7 @@ export function Sidebar({ lang, route = 'dashboard', hasDns = false, onOpenDnsLa
       </aside>
 
       <nav className="bottom-nav no-print" aria-label={pick(lang, 'Mobile', 'মোবাইল নেভিগেশন')}>
-        {items.filter((i) => ['dashboard', 'ip-lookup', 'dns-lab', 'ssl-whois', 'compare', 'bulk', 'settings'].includes(i.id)).map(({ id, Icon, label, short }) => (
+        {items.filter((i) => ['dashboard', 'ip-lookup', 'dns', 'dns-lab', 'advanced'].includes(i.id)).map(({ id, Icon, label, short }) => (
           <button
             key={id}
             type="button"
@@ -243,15 +244,13 @@ function Segmented<T extends string>({
   );
 }
 
-/** Real settings: theme + language (live), default resolver + map style
- *  (persisted for DNS Lab / map surfaces), reduced motion (applied now).
+/** Real settings: theme + language (live), default resolver
+ *  (persisted for DNS surfaces), reduced motion (applied now).
  *  Everything persists in localStorage and confirms with a toast. */
 export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClose }: SettingsPanelProps) {
   const L = (en: string, bn: string) => pick(lang, en, bn);
   const [resolver, setResolver] = useState<DefaultResolver>(() =>
     readSetting(SETTINGS_KEYS.resolver, ['system', 'cloudflare', 'google'], 'system'));
-  const [mapStyle, setMapStyle] = useState<MapStyle>(() =>
-    readSetting(SETTINGS_KEYS.mapStyle, ['osm', 'osm_hot', 'opentopo', 'esri_street', 'satellite'], 'osm'));
   const [motion, setMotion] = useState<ReducedMotionChoice>(() =>
     readSetting(SETTINGS_KEYS.reducedMotion, ['system', 'reduce', 'full'], 'system'));
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -289,7 +288,7 @@ export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClos
             type="button"
             onClick={onClose}
             aria-label={L('Close settings', 'সেটিংস বন্ধ করুন')}
-            className="grid h-10 w-10 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+            className="grid h-11 w-11 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -353,33 +352,6 @@ export function SettingsPanel({ lang, theme, onThemeChange, onLangChange, onClos
             </select>
             <p className="settings-hint">
               {L('Preferred resolver for DNS checks that offer a choice.', 'যেসব DNS চেকে পছন্দের সুযোগ আছে, সেখানে এই রিজলভার প্রাধান্য পাবে।')}
-            </p>
-          </div>
-          <div className="settings-row">
-            <label className="settings-row-label" htmlFor="settings-map-style">
-              <MapIcon className="h-4 w-4 text-violet-600" aria-hidden="true" />
-              {L('Map style', 'ম্যাপের ধরন')}
-            </label>
-            <select
-              id="settings-map-style"
-              className="settings-select"
-              value={mapStyle}
-              onChange={(e) => {
-                const v = e.target.value as MapStyle;
-                setMapStyle(v);
-                persist(SETTINGS_KEYS.mapStyle, v);
-                // Live-apply to an already-mounted map (no reload needed).
-                window.dispatchEvent(new CustomEvent('checkhost:map-style', { detail: v }));
-              }}
-            >
-              <option value="osm">OpenStreetMap</option>
-              <option value="osm_hot">Humanitarian OSM</option>
-              <option value="opentopo">OpenTopoMap</option>
-              <option value="esri_street">World Street Map</option>
-              <option value="satellite">{L('Satellite imagery', 'স্যাটেলাইট ছবি')}</option>
-            </select>
-            <p className="settings-hint">
-              {L('Default tile layer when the map opens.', 'ম্যাপ খুললে ডিফল্ট টাইল লেয়ার।')}
             </p>
           </div>
           <p className="settings-hint flex items-start gap-1.5 pt-1">

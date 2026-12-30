@@ -145,7 +145,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
   ];
 
   return (
-    <div id="geolocation-details-section" className="rounded-xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm">
+    <div id="geolocation-details-section" className="glass-card rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm min-w-0">
       <div className="flex items-center gap-2.5 pb-4 border-b border-slate-100">
         <div className="p-2 rounded-lg bg-blue-50 text-blue-600">
           <Globe className="h-4 w-4" />
@@ -163,7 +163,7 @@ export function GeolocationDetails({ details, lang = 'en' }: GeolocationDetailsP
             : (details.geoError || 'Geolocation unknown — providers unreachable.')}
         </p>
       )}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5">
+      <div className="grid grid-cols-1 min-[560px]:grid-cols-2 md:grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
         {items.map((item, index) => {
           const Icon = item.icon;
           return (

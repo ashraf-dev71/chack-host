@@ -215,7 +215,7 @@ export default function WatchlistCard({
   }).length;
 
   return (
-    <section className="relative rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
+    <section className="glass-card relative rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
           <span className="btn-gradient grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white shadow-sm">
@@ -385,7 +385,7 @@ export default function WatchlistCard({
                       onClick={() => onLookup(entry.query)}
                       title={L(`Look up ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} অনুসন্ধান করুন`)}
                       aria-label={L(`Look up ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} অনুসন্ধান করুন`)}
-                      className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-70"
+                      className="grid h-11 w-11 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-70"
                     >
                       <Search className="h-4 w-4" aria-hidden />
                     </button>
@@ -396,7 +396,7 @@ export default function WatchlistCard({
                     onClick={() => remove(entry.query)}
                     title={L(`Remove ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} সরান`)}
                     aria-label={L(`Remove ${displayDomain(entry.query)}`, `${displayDomain(entry.query)} সরান`)}
-                    className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-70"
+                    className="grid h-11 w-11 place-items-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-70"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden />
                   </button>

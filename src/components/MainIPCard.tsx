@@ -16,14 +16,14 @@ import {
 } from 'lucide-react';
 import { IPDetails, LatencyTestResult } from '../types';
 import { displayDomain, pick, t, type Lang } from '../i18n';
-import { sparklineBars } from '../services/proLogic';
 import { copyWithToast } from './copyText';
 
 interface MainIPCardProps {
   details: IPDetails;
   isMyIP: boolean;
   latencyResult: LatencyTestResult;
-  latencySamples?: number[];
+  /** Cloudflare edge colo (city) for the one-line edge note, if measured. */
+  edgeColo?: string;
   onOpenRawJson: () => void;
   onRetestLatency: () => void;
   isRetestingLatency?: boolean;
@@ -34,7 +34,7 @@ export function MainIPCard({
   details,
   isMyIP,
   latencyResult,
-  latencySamples = [],
+  edgeColo,
   onOpenRawJson,
   onRetestLatency,
   isRetestingLatency = false,
@@ -107,7 +107,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
   return (
     <div 
       id="main-ip-hero-card"
-      className="relative overflow-hidden rounded-xl bg-white border border-slate-200 p-6 sm:p-8 shadow-sm"
+      className="glass-card relative overflow-hidden rounded-2xl bg-white border border-slate-200 p-5 sm:p-8 shadow-sm min-w-0"
     >
       <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6 pb-6 border-b border-slate-100">
         <div className="space-y-2">
@@ -172,7 +172,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                     id="copy-primary-ip-btn"
                     type="button"
                     onClick={handleCopyIP}
-                    className="flex min-h-10 items-center gap-1 border-l border-blue-200 bg-white/60 px-2.5 font-sans text-[11px] font-bold text-blue-700 hover:bg-white transition-colors cursor-pointer"
+                    className="flex min-h-11 items-center gap-1 border-l border-blue-200 bg-white/60 px-2.5 font-sans text-[11px] font-bold text-blue-700 hover:bg-white transition-colors cursor-pointer"
                     title={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')} aria-label={L('Copy resolved IP', 'প্রাপ্ত IP কপি করুন')}
                   >
                     {copiedIP ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
@@ -235,7 +235,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <button
             id="copy-summary-btn"
             onClick={handleCopySummary}
-            className="flex min-h-10 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300"
+            className="flex min-h-11 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300"
             title={L('Copy formatted text summary', 'সাজানো টেক্সট সারাংশ কপি করুন')}
           >
             {copiedSummary ? (
@@ -249,7 +249,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
           <button
             id="open-raw-json-btn"
             onClick={onOpenRawJson}
-            className="flex min-h-10 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300 font-mono"
+            className="flex min-h-11 items-center gap-2 px-3.5 py-2 rounded-lg text-xs sm:text-sm font-medium bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 transition-all cursor-pointer active:scale-95 shadow-xs hover:border-slate-300 font-mono"
             title={L('Inspect raw JSON API payload', 'কাঁচা JSON API ডেটা দেখুন')}
           >
             <FileJson className="h-4 w-4 text-slate-500" />
@@ -313,9 +313,33 @@ ${L('Source', 'উৎস')}: ${details.source}`;
             <p className="text-sm font-semibold text-slate-800 truncate mt-0.5" title={details.connection.isp || details.connection.org || L('Unknown ISP', 'অজানা ISP')}>
               {details.connection.isp || details.connection.org || L('Unknown ISP', 'অজানা ISP')}
             </p>
-            <p className="text-xs font-mono text-slate-500 truncate mt-0.5">
+            <p className="text-xs font-mono text-slate-500 break-words mt-0.5">
               {details.connection.asn ? `AS${details.connection.asn}` : L('ASN Unknown', 'ASN অজানা')}
+              {details.connection.org && details.connection.org !== details.connection.isp
+                ? ` · ${details.connection.org}` : ''}
+              {details.connection.domain ? ` · ${details.connection.domain}` : ''}
             </p>
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {([
+                [L('VPN', 'VPN'), details.security?.isVpn],
+                [L('Proxy', 'Proxy'), details.security?.isProxy],
+                [L('Tor', 'Tor'), details.security?.isTor],
+                [L('Datacenter / Hosting', 'ডেটাসেন্টার / হোস্টিং'), details.security?.isHosting],
+              ] as const).map(([label, active]) => (
+                <span key={label} className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${active ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-white text-slate-600 border-slate-200'}`}>
+                  {label}: {active === undefined ? L('UNKNOWN', 'অজানা') : active ? L('YES', 'হ্যাঁ') : L('NO', 'না')}
+                </span>
+              ))}
+            </div>
+            {(details.security?.asnTypeLabel || (details.security?.signals?.length ?? 0) > 0) && (
+              <p className="text-[11px] text-slate-500 break-words mt-1.5">
+                {details.security?.asnTypeLabel
+                  ? `${L('Network type', 'নেটওয়ার্ক ধরন')}: ${details.security.asnTypeLabel}${details.security.hostingSignalSource ? ` (${details.security.hostingSignalSource})` : ''}. `
+                  : ''}
+                {details.security?.signals?.join(' · ')}
+                {' '}{L('Heuristic signals only — not a VPN/proxy verdict.', 'শুধু হিউরিস্টিক সংকেত — VPN/proxy রায় নয়।')}
+              </p>
+            )}
           </div>
         </div>
 
@@ -356,7 +380,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                 onClick={onRetestLatency}
                 disabled={isRetestingLatency}
                 aria-busy={isRetestingLatency || undefined}
-                className="inline-flex min-h-10 items-center gap-1.5 px-2.5 -mr-2 rounded-lg text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 cursor-pointer font-bold disabled:opacity-70 disabled:cursor-wait"
+                className="inline-flex min-h-11 items-center gap-1.5 px-2.5 -mr-2 rounded-lg text-[11px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-100 cursor-pointer font-bold disabled:opacity-70 disabled:cursor-wait"
                 title={L('Retest ping latency', 'পিং লেটেন্সি আবার পরীক্ষা')}
               >
                 {isRetestingLatency && (
@@ -373,7 +397,7 @@ ${L('Source', 'উৎস')}: ${details.source}`;
               ) : latencyResult.status === 'testing' ? (
                 <span className="text-xs text-amber-600 animate-pulse font-mono">{L('Testing...', 'পরীক্ষা হচ্ছে...')}</span>
               ) : (
-                <span className="text-xs text-slate-500 font-mono">{L('Check below', 'নিচে দেখুন')}</span>
+                <span className="text-xs text-slate-500 font-mono">{L('Unknown — retest', 'অজানা — আবার পরীক্ষা করুন')}</span>
               )}
               <span className="text-[11px] text-slate-500">
                 {details.queriedDomain
@@ -381,19 +405,10 @@ ${L('Source', 'উৎস')}: ${details.source}`;
                   : L('Cloudflare Edge', 'Cloudflare Edge')}
               </span>
             </div>
-            {sparklineBars(latencySamples).length > 1 ? (
-              <div className="latency-spark" role="img" aria-label={`${t(lang, 'latencyHistory')}: ${latencySamples.join(', ')} ms`}>
-                {sparklineBars(latencySamples).map((h, i) => (
-                  <i key={i} style={{ height: `${h}%` }} title={`${latencySamples[i]} ms`} />
-                ))}
-              </div>
-            ) : (
-              <p className="text-[11px] text-slate-600 mt-1">
-                {latencySamples.length === 1
-                  ? pick(lang, '1 real sample — retest to build the trend.', '১টি আসল নমুনা — ট্রেন্ড দেখতে আবার পরীক্ষা করুন।')
-                  : latencyResult.cloudflareLatency !== null
-                    ? pick(lang, 'Latency measured — retest to collect trend samples.', 'লেটেন্সি মাপা হয়েছে — ট্রেন্ডের নমুনা পেতে আবার পরীক্ষা করুন।')
-                    : t(lang, 'latencyNoSamples')}
+            {edgeColo && (
+              <p className="text-[11px] text-slate-500 mt-1 break-words">
+                {L('Cloudflare edge', 'Cloudflare edge')}: {edgeColo}
+                {latencyResult.cloudflareLatency !== null ? ` · ${latencyResult.cloudflareLatency} ms` : ''}
               </p>
             )}
             <div className="flex items-center gap-1.5 mt-0.5">

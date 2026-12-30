@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, RotateCcw, Compass, History, X, Sparkles, Link2, Check, ArrowRight } from 'lucide-react';
+import { Search, RotateCcw, History, X, Sparkles, Link2, Check, ArrowRight } from 'lucide-react';
 import { pick, t, type Lang } from '../i18n';
 import { SearchHistoryItem } from '../types';
 import { copyWithToast } from './copyText';
@@ -19,14 +19,6 @@ interface SearchHeaderProps {
   onDeleteHistoryItem?: (query: string) => void;
 }
 
-const PRESETS = [
-  { label: 'Google', query: 'google.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
-  { label: 'Cloudflare', query: '1.1.1.1', desc: 'Fast DNS', descBn: 'দ্রুত DNS' },
-  { label: 'Google DNS', query: '8.8.8.8', desc: 'Global Anycast', descBn: 'গ্লোবাল Anycast' },
-  { label: 'My Domain', labelBn: 'আমার ডোমেইন', query: 'ashraf-dev71.tech', desc: 'Custom Domain', descBn: 'কাস্টম ডোমেইন' },
-  { label: 'Cloudflare Edge', query: 'cloudflare.com', desc: 'Domain Lookup', descBn: 'ডোমেইন খোঁজ' },
-  { label: 'Quad9', query: '9.9.9.9', desc: 'Secured Anycast', descBn: 'নিরাপদ Anycast' },
-];
 
 export function SearchHeader({
   onSearch,
@@ -46,7 +38,7 @@ export function SearchHeader({
   const [linkCopied, setLinkCopied] = useState(false);
   const [linkCopyFailed, setLinkCopyFailed] = useState(false);
 
-  // Keep the input in sync when a lookup comes from a shared link / preset / history.
+  // Keep the input in sync when a lookup comes from a shared link / history.
   useEffect(() => {
     const sync = failedQuery || currentQuery || '';
     // Never overwrite a query the user typed while a lookup was running.
@@ -97,7 +89,7 @@ export function SearchHeader({
     onSearch(inputVal.trim());
   };
 
-  const handlePreset = (query: string) => {
+  const handleHistoryPick = (query: string) => {
     setEmptyHint(false);
     lastSyncedRef.current = query;
     setInputVal(query);
@@ -129,7 +121,7 @@ export function SearchHeader({
             <button
               type="button"
               onClick={() => setInputVal('')}
-              className="absolute right-0.5 grid h-10 w-10 place-items-center rounded-lg text-slate-500 hover:text-slate-700 cursor-pointer"
+              className="absolute right-0.5 grid h-11 w-11 place-items-center rounded-lg text-slate-500 hover:text-slate-700 cursor-pointer"
               title={pick(lang, 'Clear input', 'ইনপুট মুছুন')}
               aria-label={pick(lang, 'Clear input', 'ইনপুট মুছুন')}
             >
@@ -143,7 +135,7 @@ export function SearchHeader({
           onClick={onOpenPalette}
           title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
           aria-label={`${t(lang, 'commandPalette')} (Ctrl+K)`}
-          className="kbd-chip hidden md:inline-flex min-h-10 items-center cursor-pointer hover:border-violet-400 hover:text-violet-700"
+          className="kbd-chip hidden md:inline-flex min-h-11 items-center cursor-pointer hover:border-violet-400 hover:text-violet-700"
         >
           Ctrl K
         </button>
@@ -152,7 +144,7 @@ export function SearchHeader({
             id="search-submit-btn"
             type="submit"
             aria-disabled={!inputVal.trim()}
-            className="btn-gradient px-3 sm:px-6 py-3 rounded-[12px] text-white font-bold text-sm transition-all shadow-md shadow-violet-500/30 hover:shadow-lg hover:shadow-violet-500/40 hover:-translate-y-px active:scale-95 cursor-pointer flex items-center gap-2"
+            className="btn-gradient min-h-11 px-3.5 sm:px-6 py-3 rounded-[12px] text-white font-bold text-sm transition-all shadow-md shadow-violet-500/30 hover:shadow-lg hover:shadow-violet-500/40 hover:-translate-y-px active:scale-95 cursor-pointer flex items-center gap-2"
           >
             {isLoading ? (
               <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -167,7 +159,7 @@ export function SearchHeader({
               id="copy-share-link-btn"
               type="button"
               onClick={handleCopyShareLink}
-              className="px-2.5 sm:px-4 py-3 rounded-[10px] bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              className="min-h-11 px-2.5 sm:px-4 py-3 rounded-[10px] bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
               title={pick(lang, 'Copy a shareable link to this lookup', 'এই খোঁজের শেয়ারযোগ্য লিংক কপি করুন')}
               aria-label={pick(lang, 'Copy a shareable link to this lookup', 'এই খোঁজের শেয়ারযোগ্য লিংক কপি করুন')}
             >
@@ -184,7 +176,7 @@ export function SearchHeader({
                 setInputVal('');
                 onResetMyIP();
               }}
-              className="px-2.5 sm:px-4 py-3 rounded-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
+              className="min-h-11 px-2.5 sm:px-4 py-3 rounded-[10px] bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm font-semibold transition-all active:scale-95 cursor-pointer flex items-center gap-1.5"
               title={pick(lang, 'Back to my live IP address', 'আমার লাইভ IP ঠিকানায় ফিরুন')}
               aria-label={pick(lang, 'Back to my live IP address', 'আমার লাইভ IP ঠিকানায় ফিরুন')}
             >
@@ -203,26 +195,6 @@ export function SearchHeader({
         <p role="status" className="sr-only">{pick(lang, 'Lookup running. You can type a new query and press Enter to search it instead.', 'খোঁজ চলছে। নতুন কুয়েরি লিখে Enter চাপলে সেটাই খোঁজা হবে।')}</p>
       )}
 
-      {/* Preset Quick Chips */}
-      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1">
-        <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider flex items-center gap-1 mr-1">
-          <Compass className="h-3.5 w-3.5 text-violet-600" />
-          {pick(lang, 'Presets:', 'প্রিসেট:')}
-        </span>
-        {PRESETS.map((preset) => (
-          <button
-            key={preset.query}
-            id={`preset-btn-${preset.query.replace(/[:.]/g, '-')}`}
-            onClick={() => handlePreset(preset.query)}
-            className="text-xs px-3 min-h-10 rounded-full bg-white/80 hover:bg-white text-slate-700 hover:text-violet-700 hover:border-violet-300 border border-slate-200/80 shadow-xs transition-all cursor-pointer flex items-center gap-1.5"
-            title={`${lang === 'bn' && 'labelBn' in preset ? preset.labelBn : preset.label} - ${lang === 'bn' ? preset.descBn : preset.desc}`}
-          >
-            <span className="font-semibold text-slate-800">{lang === 'bn' && 'labelBn' in preset ? preset.labelBn : preset.label}</span>
-            <span className="text-[11px] font-mono text-slate-600">{preset.query}</span>
-          </button>
-        ))}
-      </div>
-
       {/* Recent Searches */}
       {searchHistory.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pt-1 border-t border-slate-200 text-xs text-slate-500">
@@ -233,12 +205,12 @@ export function SearchHeader({
           {searchHistory.slice(0, 10).map((item, idx) => (
             <span
               key={`${String(item.query).slice(0, 253)}-${idx}`}
-              className="inline-flex min-h-10 items-center gap-0.5 pl-2.5 pr-1 rounded-full bg-white/80 hover:bg-white text-slate-700 border border-slate-200/80 shadow-xs font-mono text-[11px] max-w-full"
+              className="inline-flex min-h-11 items-center gap-0.5 pl-2.5 pr-1 rounded-full bg-white/80 hover:bg-white text-slate-700 border border-slate-200/80 shadow-xs font-mono text-[11px] max-w-full"
             >
               <button
                 type="button"
-                onClick={() => handlePreset(String(item.query).slice(0, 253))}
-                className="inline-flex min-h-10 items-center gap-1 cursor-pointer hover:text-violet-700 min-w-0"
+                onClick={() => handleHistoryPick(String(item.query).slice(0, 253))}
+                className="inline-flex min-h-11 items-center gap-1 cursor-pointer hover:text-violet-700 min-w-0"
                 title={String(item.query).slice(0, 253)}
               >
                 <span className="truncate">{String(item.query).slice(0, 253)}</span>
@@ -250,7 +222,7 @@ export function SearchHeader({
                   onClick={() => onDeleteHistoryItem(String(item.query))}
                   aria-label={`${pick(lang, 'Remove from history', 'ইতিহাস থেকে মুছুন')}: ${String(item.query).slice(0, 253)}`}
                   title={pick(lang, 'Remove from history', 'ইতিহাস থেকে মুছুন')}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-slate-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+                  className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-slate-400 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -260,7 +232,7 @@ export function SearchHeader({
           <button
             id="clear-history-btn"
             onClick={onClearHistory}
-            className="inline-flex min-h-10 items-center px-2 text-[11px] font-semibold text-slate-600 hover:text-rose-700 transition-colors cursor-pointer ml-auto"
+            className="inline-flex min-h-11 items-center px-2 text-[11px] font-semibold text-slate-600 hover:text-rose-700 transition-colors cursor-pointer ml-auto"
           >
             {pick(lang, 'Clear history', 'ইতিহাস মুছুন')}
           </button>

@@ -5,7 +5,7 @@ import {
   daysUntil, parseRdapDomain, parseRdapIp, selectSslCert, selectCrtShCert,
   parseSoaRecord, parseSrvRecord, parseCaaRecord,
   parseSpf, parseDmarc, parseDkimRecord, parseDkimRecordInfo, parseShareQuery, buildShareUrl,
-  scoreRingPercent, sparklineBars, rdapBootstrapBase,
+  rdapBootstrapBase,
 } from '../src/services/proLogic.ts';
 import { fetchRdap } from '../src/services/proService.ts';
 import { readFileSync as readSrc } from 'node:fs';
@@ -125,7 +125,7 @@ check('share query parse/build round-trip', () => {
 console.log(`\n${pass} tests passed`);
 
 import {
-  propagationSummary, propagationHeadline, extractSubdomains, emailScore, parseBulkInput,
+  propagationSummary, propagationHeadline, parseBulkInput,
 } from '../src/services/proLogic.ts';
 import { STRINGS } from '../src/i18n.ts';
 
@@ -192,32 +192,7 @@ check('propagation headline: no "% agree" without a real majority (v2.4.1)', () 
   ])), 'No resolvers responded');
 });
 
-check('extractSubdomains dedupe/sort/wildcard/root excluded', () => {
-  assert.deepEqual(
-    extractSubdomains(
-      ['www.google.com', '*.mail.google.com', 'google.com', 'WWW.google.com', 'evilgoogle.com', 'api.google.com.'],
-      'google.com',
-    ),
-    ['api.google.com', 'mail.google.com', 'www.google.com'],
-  );
-});
 
-check('emailScore weights', () => {
-  const full = emailScore({
-    mxCount: 2, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: true, ptrOk: true,
-  });
-  assert.equal(full.score, 100);
-  const none = emailScore({ mxCount: 0, dkimFound: false, ptrOk: false });
-  assert.equal(none.score, 0);
-  const partial = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 ~all', dmarcRecord: 'v=DMARC1; p=none',
-    dkimFound: false, ptrOk: null,
-  });
-  // (20+18+10+0)/90 = 53.3 -> 53, PTR excluded from denominator
-  assert.equal(partial.score, 53);
-  assert.ok(partial.items.every((i) => i.label !== 'PTR / reverse DNS'));
-});
 
 check('parseBulkInput dedupe/cap/split', () => {
   assert.deepEqual(parseBulkInput('a.com\nb.com, a.com; 8.8.8.8'), ['a.com', 'b.com', '8.8.8.8']);
@@ -242,7 +217,7 @@ check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   // 1 map tiles exempt from preflight img max-width + tileerror fallback, pin kept
   assert.match(css, /img\.leaflet-tile \{[\s\S]*?max-width: none !important/);
   assert.match(map, /tileerror/);
-  assert.match(map, /setActiveTile\('esri_street'\)/);
+  assert.match(map, /setTileSource\('esri'\)/);
   assert.match(map, /pinGradient/);
   // 2 dark top bar / pills / chips
   assert.match(css, /html\.dark header#settings-bar/);
@@ -256,7 +231,7 @@ check('v2.3.2 WHOIS resilience (map tiles, dark bar, wrapping, bento)', () => {
   assert.ok(!dns.includes('no-scrollbar'));
   assert.match(css, /\.dns-tabs::?-webkit-scrollbar/);
   // 4 bento rebalance + no stretched blank card
-  assert.match(app, /dnsData \? 'xl:col-span-3'/);
+  assert.match(app, /dnsData \? 'xl:col-span-6' : 'xl:col-span-3'/);
   assert.match(css, /\.bento-grid \{ align-items: start; \}/);
   assert.ok(!main.includes('xl:grid-cols-4'));
   // 5 top bar spread on desktop
@@ -315,12 +290,6 @@ check('propagation: all-empty is not 100%, TXT quoting normalised', () => {
   assert.equal(txt.percent, 100);
 });
 
-check('subdomain extraction rejects junk names', () => {
-  assert.deepEqual(
-    extractSubdomains(['ok.example.com', 'bad name.example.com', 'a@b.example.com', '-bad.example.com'], 'example.com'),
-    ['ok.example.com'],
-  );
-});
 
 check('history parsing survives corrupt storage', () => {
   assert.deepEqual(parseSearchHistory(null), []);
@@ -388,7 +357,7 @@ check('share query hardening', () => {
 console.log(`\nAll ${pass} tests passed (with v2.1 regressions)`);
 
 /* ---------- v2.1.1 follow-up audit regressions ---------- */
-import { normalizeIpAddress, parseUserAgent } from '../src/services/proLogic.ts';
+import { normalizeIpAddress } from '../src/services/proLogic.ts';
 
 check('SSL no-SAN fallback, crt.sh timezone dates, daysUntil truncation', () => {
   const noSan = selectSslCert([
@@ -427,23 +396,6 @@ check('RDAP malformed payloads do not crash or leak objects', () => {
   assert.deepEqual(ip.status, ['active']);
 });
 
-check('invalid/duplicate SPF and DMARC cannot earn full email marks', () => {
-  assert.equal(parseDmarc(['v=DMARC1; p=banana']).status, 'warn');
-  assert.equal(parseDmarc(['v=DMARC1; p=reject; p=none']).status, 'warn');
-  assert.equal(parseSpf(['v=spf1 -all +all']).status, 'warn');
-  assert.equal(parseSpf(['v=spf1 -all include:example.com']).status, 'warn');
-  const score = emailScore({
-    mxCount: 1,
-    spfRecord: 'v=spf1 -all | v=spf1 +all',
-    dmarcRecord: 'v=DMARC1; p=reject | v=DMARC1; p=none',
-    dkimFound: true,
-    ptrOk: true,
-  });
-  assert.ok(score.score < 100, `score was ${score.score}`);
-  const bn = emailScore({ mxCount: 0, dkimFound: false, ptrOk: false, lang: 'bn' });
-  assert.match(bn.items[0].label, /রেকর্ড/);
-  assert.match(bn.items[0].fix, /যোগ করুন/);
-});
 
 check('propagation tie and IPv6/TXT normalisation', () => {
   const tie = propagationSummary([
@@ -478,18 +430,8 @@ check('input hardening: IDN, email, spaces, bad port, bulk zero', () => {
   assert.equal(sanitizeInput('goo gle.com').isDomain, false);
   assert.equal(sanitizeInput('example.com:99999').isDomain, false);
   assert.deepEqual(parseBulkInput('a.com', 0), []);
-  assert.deepEqual(extractSubdomains([`${'a'.repeat(64)}.example.com`], 'example.com'), []);
 });
 
-check('user-agent order: iOS, Opera, Samsung', () => {
-  const ios = parseUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 Version/17.2 Mobile/15E148 Safari/604.1');
-  assert.match(ios.os, /iOS 17\.2/);
-  const opera = parseUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 OPR/106.0');
-  assert.match(opera.browser, /^Opera/);
-  const samsung = parseUserAgent('Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 SamsungBrowser/25.0 Chrome/121.0 Mobile Safari/537.36');
-  assert.match(samsung.browser, /^Samsung Internet/);
-  assert.match(samsung.os, /^Android 14/);
-});
 
 check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
@@ -501,7 +443,7 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   // bento + all-device preserved
   assert.match(app, /bento-grid/);
-  assert.match(app, /xl:col-span-4/);
+  assert.match(app, /xl:col-span-3/);
   assert.match(app, /max-w-\[1440px\]/);
   assert.match(css, /@media \(min-width: 1280px\)/);
   assert.match(css, /pointer: coarse/);
@@ -514,11 +456,11 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   assert.match(css, /--card-radius: 18px/);
   // sidebar nav targets all exist as section ids in App/Navbar
   const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
-  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'watchlist', 'subnet'])
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'advanced', 'compare', 'bulk', 'watchlist', 'leak'])
     assert.ok(app.includes(`id="${id}"`), id);
   assert.ok(navbar.includes('id="settings-bar"'));
   // v2.4.4: sidebar Settings opens the settings panel, not a scroll target.
-  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'compare', 'bulk', 'watchlist', 'subnet', 'settings'])
+  for (const id of ['dashboard', 'ip-lookup', 'dns', 'ssl-whois', 'dns-lab', 'advanced', 'settings'])
     assert.ok(sidebar.includes(`'${id}'`), id);
   assert.match(sidebar, /if \(id === 'settings'\) \{ onOpenSettings\?\.\(\); return; \}/);
   assert.match(sidebar, /IntersectionObserver/);
@@ -529,7 +471,7 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   assert.match(search, /ip-search-input/);
   assert.match(search, /Ctrl K/);
   // i18n EN+BN for new strings
-  for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'latencyNoSamples'])
+  for (const k of ['heroKicker', 'heroTitle', 'heroTitleAccent', 'heroSubtitle', 'navDashboard', 'navSettings', 'navAdvanced'])
     assert.equal((i18n.match(new RegExp(k + ':', 'g')) || []).length, 2, k);
   // Derived from package.json so a version bump (pkg + sw cache + README
   // changelog together) never requires editing this test.
@@ -538,17 +480,6 @@ check('v2.3 ultra-modern sidebar/aurora/command, no sample data', () => {
   for (const fake of ['103.86', '142 din', '86/100']) assert.ok(!app.includes(fake) && !sidebar.includes(fake), fake);
 });
 
-check('score ring + sparkline math (real/empty data)', () => {
-  assert.equal(scoreRingPercent(86), 86);
-  assert.equal(scoreRingPercent(140), 100);
-  assert.equal(scoreRingPercent(-5), 0);
-  assert.equal(scoreRingPercent(NaN), 0);
-  assert.deepEqual(sparklineBars([]), []);
-  assert.deepEqual(sparklineBars([null, undefined, 0, NaN]), []);
-  assert.deepEqual(sparklineBars([50]), [100]);
-  const bars = sparklineBars([10, 20, 40]);
-  assert.deepEqual(bars, [25, 50, 100]);
-});
 
 check('rdapBootstrapBase resolves domain TLD + IPv4/IPv6 prefixes, https preferred', () => {
   const dns = [[['com', 'net'], ['https://rdap.verisign.com/com/v1/']], [['me'], ['http://rdap.example.me/', 'https://rdap.example.me/']]];
@@ -648,22 +579,21 @@ check('version single source of truth, no hardcoded version labels in src', () =
 
 
 
-check('v2.3.4 mobile clipping: layer menu/popup/topbar/bottom-nav fit phone widths', () => {
+check('v2.3.4 mobile clipping: popup/topbar/bottom-nav fit phone widths', () => {
   const map = readFileSync(new URL('../src/components/InteractiveMap.tsx', import.meta.url), 'utf8');
   const sidebar = readFileSync(new URL('../src/components/Sidebar.tsx', import.meta.url), 'utf8');
   const navbar = readFileSync(new URL('../src/components/Navbar.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-  assert.match(map, /absolute left-0 sm:left-auto sm:right-0 top-\[calc\(100%\+6px\)\]/); // menu anchored inside viewport (v2.4.4)
-  assert.match(map, /w-\[min\(15rem,calc\(100vw-2rem\)\)\]/);
+  assert.ok(!map.includes('map-layers-menu')); // no style switcher (lean)
   assert.match(map, /autoPanPadding/);
   assert.match(map, /keepInView: true/);
   assert.ok(!map.includes('min-width: 200px'));
-  for (const s of ["'Home'", "'IP'", "'SSL'", "'Compare'", "'Bulk'"]) assert.ok(sidebar.includes(s), s);
+  for (const s of ["'Home'", "'IP'", "'DNS'", "'Lab'", "'Advanced'"]) assert.ok(sidebar.includes(s), s);
   assert.match(sidebar, /aria-label=\{label\}/);
   assert.ok(!css.includes('.bottom-nav-item span { max-width: 100%; overflow: hidden'));
   assert.match(css, /\.leaflet-popup \{ max-width: calc\(100vw - 24px\)/);
   assert.match(navbar, /max-\[380px\]:hidden/);
-  assert.match(navbar, /h-10 w-10 grid place-items-center/);
+  assert.match(navbar, /grid h-11 w-11 place-items-center/);
 });
 check('v2.3.5 raw JSON modal clamped to phone viewport, header wraps', () => {
   const modal = readFileSync(new URL('../src/components/RawJsonModal.tsx', import.meta.url), 'utf8');
@@ -672,7 +602,7 @@ check('v2.3.5 raw JSON modal clamped to phone viewport, header wraps', () => {
   assert.match(modal, /max-h-\[calc\(100dvh-24px\)\]/);
   assert.match(modal, /flex flex-wrap items-center justify-between gap-3/);
   assert.match(modal, /min-h-10/);
-  assert.match(modal, /h-10 w-10 shrink-0/);
+  assert.match(modal, /h-11 w-11 shrink-0/);
   assert.match(modal, /whitespace-pre-wrap break-words/);
   assert.ok(!modal.includes('max-w-3xl'));
   assert.ok(!modal.includes('max-h-[85vh]'));
@@ -723,7 +653,7 @@ import {
   toUnicodeDomain, LookupError,
 } from '../src/services/proLogic.ts';
 import {
-  fetchWithTimeout, fetchSslInfo, fetchSubdomains, fetchDnsSecurity,
+  fetchWithTimeout, fetchSslInfo, fetchDnsSecurity,
   fetchVisitorIps,
 } from '../src/services/proService.ts';
 import { fetchIPDetails, resolveDomainToIP, fetchDomainDNSData } from '../src/services/ipService.ts';
@@ -752,32 +682,8 @@ check('v2.4.2 DMARC pct + spaces around = (E6/E8)', () => {
   assert.equal(pct0.detailKey, 'dmarc-partial-pct');
   assert.equal(parseDmarc(['v=DMARC1; p=quarantine; pct=50']).status, 'warn');
   assert.equal(parseDmarc(['v=DMARC1; p=reject; pct=100']).status, 'pass');
-  const scored = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 -all',
-    dmarcRecord: 'v=DMARC1; p=reject; pct=0', dkimFound: true, ptrOk: true,
-  });
-  assert.equal(scored.items.find((i) => i.label === 'DMARC').points, 0);
 });
 
-check('v2.4.2 emailScore: tiny known subset is null, null MX not 20/20 (E5/A-P3)', () => {
-  const tiny = emailScore({ mxCount: 1, spfKnown: false, dmarcKnown: false, dkimFound: null, ptrOk: null });
-  assert.equal(tiny.score, null);
-  assert.equal(tiny.partial, true);
-  const nullMx = emailScore({
-    mxCount: 1, nullMx: true, spfRecord: 'v=spf1 -all',
-    dmarcRecord: 'v=DMARC1; p=reject', dkimFound: false, ptrOk: false,
-  });
-  assert.ok(!nullMx.items.some((i) => i.label.startsWith('MX records') && i.points === 20));
-  assert.ok(!nullMx.items.some((i) => /DKIM|PTR/.test(i.label)));
-  assert.equal(nullMx.score, 100); // SPF+DMARC only, both strict
-  assert.equal(isNullMx([{ host: '.', priority: 0 }]), true);
-  assert.equal(isNullMx([{ host: 'mail.example.com', priority: 10 }]), false);
-  const mxUnknown = emailScore({
-    mxCount: 0, mxKnown: false, spfRecord: 'v=spf1 -all',
-    dmarcRecord: 'v=DMARC1; p=reject', dkimFound: true, ptrOk: true,
-  });
-  assert.ok(!mxUnknown.items.some((i) => i.label === 'MX records'));
-});
 
 check('v2.4.2 normalizeAnswerSet TXT case / SOA / MX leading zeros (E9)', () => {
   assert.equal(normalizeAnswerSet(['AbC123Token']), '["AbC123Token"]');
@@ -919,23 +825,11 @@ await (async () => {
     assert.equal(info.kind, 'domain');
     pass++; console.log('ok - v2.4.2 RDAP timeout retries + IANA fallback, not swallowed (F-P2)');
 
-    // SSL/subdomains: failure is unknown, never "none found" (F-P3/P4).
+    // SSL: failure is unknown, never "none found" (F-P3).
     globalThis.fetch = async () => { throw new Error('network down'); };
     await assert.rejects(fetchSslInfo('unknown-ssl.example'),
       (e) => /unknown/i.test(e.message) && !/^No certificate/.test(e.message));
-    await assert.rejects(fetchSubdomains('unknown-sub.example'),
-      (e) => /unknown/i.test(e.message));
-    pass++; console.log('ok - v2.4.2 SSL/subdomain total failure = unknown (F-P3/P4)');
-
-    globalThis.fetch = async (url) => {
-      if (String(url).includes('certspotter')) {
-        return { ok: true, status: 200, json: async () => [] };
-      }
-      throw new Error('crt.sh down');
-    };
-    await assert.rejects(fetchSubdomains('empty-plus-fail.example'),
-      (e) => /unknown/i.test(e.message));
-    pass++; console.log('ok - v2.4.2 subdomains empty+failure = unknown (F-P4)');
+    pass++; console.log('ok - v2.4.2 SSL total failure = unknown (F-P3)');
 
     // DNS security: failed TXT/CAA = unknown SPF/CAA (E3/F-P5).
     globalThis.fetch = async () => { throw new Error('down'); };

@@ -6,10 +6,8 @@ import {
   DNS_RECORD_TYPES, parseDohResponse, digCommand, ttlRemaining, formatTtl,
   dnsHealthScore, dnssecVerdict, wildcardVerdict, wildcardVerdictMulti, caaRestrictsIssuance, randomLabel,
   takeoverService, danglingCnameRisk, spfLookupMechanisms, findSpfRecord,
-  countSpfLookups, parseTagRecord, wwwConsistency, reverseDnsName,
-  fcrdnsVerdict, median, rankSpeed, makeSnapshot, parseSnapshots,
-  diffSnapshots, validateCustomResolver, customResolverUrl,
-  DNS_LAB_LAST_DOMAIN_KEY, parseStoredDnsLabDomain, resolveDnsLabInitial,
+  countSpfLookups, parseTagRecord, reverseDnsName,
+  fcrdnsVerdict, DNS_LAB_LAST_DOMAIN_KEY, parseStoredDnsLabDomain, resolveDnsLabInitial,
 } from '../src/services/dnsLabLogic.ts';
 
 let pass = 0;
@@ -75,31 +73,31 @@ check('health score: perfect domain = 100', () => {
   const h = dnsHealthScore({
     nsCount: 4, soaPresent: true, ttls: [300, 3600], ipv6Present: true,
     dnssec: 'validated', caaPresent: true, spfStatus: 'pass',
-    dmarcStatus: 'pass', wwwStatus: 'pass', wildcard: false,
+    dmarcStatus: 'pass', wildcard: false,
   });
   assert.equal(h.score, 100);
   assert.equal(h.unknownCount, 0);
-  assert.equal(h.available, 100);
+  assert.equal(h.available, 95);
 });
 
 check('health score: unknown excluded, never counts as pass', () => {
   const h = dnsHealthScore({
     nsCount: null, soaPresent: null, ttls: null, ipv6Present: null,
     dnssec: 'unknown', caaPresent: null, spfStatus: 'unknown',
-    dmarcStatus: 'unknown', wwwStatus: 'unknown', wildcard: null,
+    dmarcStatus: 'unknown', wildcard: null,
   });
   assert.equal(h.score, null);
   assert.equal(h.available, 0);
-  assert.equal(h.unknownCount, 10);
+  assert.equal(h.unknownCount, 9);
 
   const partial = dnsHealthScore({
     nsCount: 2, soaPresent: true, ttls: [300], ipv6Present: false,
     dnssec: 'not-signed', caaPresent: false, spfStatus: 'fail',
-    dmarcStatus: 'warn', wwwStatus: 'pass', wildcard: true,
+    dmarcStatus: 'warn', wildcard: true,
   });
-  // earned: ns15+soa10+ttl10+ipv6 5+dnssec0+caa5+spf0+dmarc5+www5+wildcard 3(round 2.5)=58
-  assert.equal(partial.earned, 58);
-  assert.equal(partial.score, 58);
+  // earned: ns15+soa10+ttl10+ipv6 5+dnssec0+caa5+spf0+dmarc5+wildcard 3(round 2.5)=53 of 95
+  assert.equal(partial.earned, 53);
+  assert.equal(partial.score, 56);
 });
 
 check('dnssec verdict needs AD + DS/DNSKEY for validated', () => {
@@ -181,13 +179,6 @@ check('tag record parsing (DMARC/BIMI/MTA-STS/TLS-RPT)', () => {
   assert.deepEqual(parseTagRecord('garbage'), {});
 });
 
-check('www consistency', () => {
-  assert.equal(wwwConsistency({ rootA: ['1.2.3.4'], wwwA: [], wwwCname: ['x.com.'], domain: 'x.com' }), 'pass');
-  assert.equal(wwwConsistency({ rootA: ['1.2.3.4'], wwwA: ['1.2.3.4'], wwwCname: [], domain: 'x.com' }), 'pass');
-  assert.equal(wwwConsistency({ rootA: ['1.2.3.4'], wwwA: ['5.6.7.8'], wwwCname: [], domain: 'x.com' }), 'warn');
-  assert.equal(wwwConsistency({ rootA: ['1.2.3.4'], wwwA: [], wwwCname: [], domain: 'x.com' }), 'fail');
-  assert.equal(wwwConsistency({ rootA: null, wwwA: null, wwwCname: null, domain: 'x.com' }), 'unknown');
-});
 
 check('reverse DNS names v4/v6 + invalid', () => {
   assert.equal(reverseDnsName('8.8.8.8'), '8.8.8.8.in-addr.arpa');
@@ -208,51 +199,8 @@ check('FCrDNS verdicts incl IPv6 normalisation', () => {
   assert.equal(fcrdnsVerdict('2001:4860:4860::8888', ['dns.google'], ['2001:4860:4860:0:0:0:0:8888']), 'match');
 });
 
-check('median + speed ranking with failures last', () => {
-  assert.equal(median([30, 10, 20]), 20);
-  assert.equal(median([10, 20]), 15);
-  assert.equal(median([]), null);
-  const ranked = rankSpeed([
-    { resolver: 'Slow', samples: [90], errors: 0, medianMs: 90 },
-    { resolver: 'Down', samples: [], errors: 3, medianMs: null },
-    { resolver: 'Fast', samples: [10], errors: 0, medianMs: 10 },
-  ]);
-  assert.deepEqual(ranked.map((r) => r.resolver), ['Fast', 'Slow', 'Down']);
-});
 
-check('snapshots: make/parse corrupt-safe/diff', () => {
-  const snap = makeSnapshot('X.com', { A: ['1.2.3.4', '1.2.3.4'], MX: ['10 mail.x.com.'], TXT: [] }, 1000);
-  assert.equal(snap.domain, 'x.com');
-  assert.deepEqual(snap.records.A, ['1.2.3.4']);
-  assert.equal(snap.records.TXT, undefined);
 
-  assert.deepEqual(parseSnapshots(null), []);
-  assert.deepEqual(parseSnapshots('not json'), []);
-  assert.deepEqual(parseSnapshots('{"a":1}'), []);
-  const parsed = parseSnapshots(JSON.stringify([snap, { junk: true }, null]));
-  assert.equal(parsed.length, 1);
-
-  const newer = makeSnapshot('x.com', { A: ['5.6.7.8'], MX: ['10 mail.x.com.'], AAAA: ['::1'] }, 2000);
-  const diff = diffSnapshots(snap, newer);
-  assert.equal(diff.identical, false);
-  assert.equal(diff.changedTypes, 2);
-  const aRow = diff.rows.find((r) => r.type === 'A');
-  assert.deepEqual(aRow.added, ['5.6.7.8']);
-  assert.deepEqual(aRow.removed, ['1.2.3.4']);
-  assert.equal(diffSnapshots(snap, snap).identical, true);
-});
-
-check('custom resolver validation + URL building', () => {
-  assert.equal(validateCustomResolver('https://dns.google/resolve').ok, true);
-  assert.equal(validateCustomResolver('http://dns.google/resolve').ok, false);
-  assert.equal(validateCustomResolver('not a url').ok, false);
-  assert.equal(validateCustomResolver('https://user:pass@dns.google/resolve').ok, false);
-  assert.equal(validateCustomResolver('').ok, false);
-  assert.equal(
-    customResolverUrl('https://dns.google/resolve?x=1', 'google.com', 'MX'),
-    'https://dns.google/resolve?x=1&name=google.com&type=MX',
-  );
-});
 
 check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
@@ -270,7 +218,7 @@ check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync',
   assert.match(sidebar, /FlaskConical/);
   assert.match(sidebar, /'dns-lab'/);
   // bottom nav includes Lab
-  assert.match(sidebar, /'dashboard', 'ip-lookup', 'dns-lab', 'ssl-whois', 'compare', 'bulk'/);
+  assert.match(sidebar, /'dashboard', 'ip-lookup', 'dns', 'dns-lab', 'advanced'/);
   // English only: no Bangla characters in the lab page, no pick()/t() i18n calls
   assert.ok(!/[\u0980-\u09FF]/.test(page), 'DnsLabPage must be English only');
   assert.ok(!page.includes("from '../i18n'"));
@@ -279,14 +227,14 @@ check('v2.4.1 wiring: separate page route, nav, English-only lab, version sync',
   assert.match(page, /max-h-\[calc\(100dvh-24px\)\]/);
   assert.match(page, /Run DNS Test/);
   for (const label of ['All Records', 'Health Score', 'DNSSEC & Security', 'Email DNS',
-    'Speed Race', 'Propagation', 'Reverse DNS', 'Custom Resolver']) {
+    'Propagation', 'Reverse DNS']) {
     assert.ok(page.includes(label), label);
   }
-  // honest limits stated, no Quad9 claim, snapshot key
+  // honest limits stated, no Quad9 claim, removed tabs stay removed
   assert.match(page, /AXFR/);
   assert.ok(!/Quad9/.test(page));
-  const logic = readFileSync(new URL('../src/services/dnsLabLogic.ts', import.meta.url), 'utf8');
-  assert.match(logic, /checkhost_dns_snapshots_v1/);
+  for (const gone of ['Speed Race', 'Custom Resolver', 'Snapshots', 'Root vs www'])
+    assert.ok(!page.includes(gone), gone);
 });
 
 await acheck('dohQuery: resolver timeout falls back, user cancel does not', async () => {
@@ -350,10 +298,9 @@ await acheck('dohQuery: SERVFAIL retries Google, NXDOMAIN does not', async () =>
   }
 });
 
-check('audit fixes present: snapshot dedupe, SRV/TLSA hint, IP deep link', () => {
+check('audit fixes present: SRV/TLSA hint, IP deep link', () => {
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(page, /deduped/);
   assert.match(page, /_sip\._tcp/);
   assert.match(page, /_443\._tcp/);
   assert.match(page, /check\.isIP/);
@@ -410,13 +357,6 @@ check('last-domain restore: explicit wins, stored restores, corrupt-safe (v2.4.1
   assert.match(page, /hasMajority \? `\$\{result\.propagation\.percent\}%`/);
 });
 
-await acheck('speed race resolver set is exactly 4, no AdGuard (v2.4.1 truth check)', async () => {
-  const { LAB_RESOLVERS } = await import('../src/services/dnsLabService.ts');
-  assert.deepEqual(LAB_RESOLVERS.map((r) => r.name),
-    ['Google', 'Cloudflare', 'AliDNS', 'DNS.SB']);
-  const svc = readFileSync(new URL('../src/services/dnsLabService.ts', import.meta.url), 'utf8');
-  assert.ok(!/adguard/i.test(svc), 'no AdGuard resolver in shipped lab service');
-});
 
 check('tab pills never shrink/overlap on phone width (v2.4.1 problem 3)', () => {
   const page = readFileSync(new URL('../src/components/DnsLabPage.tsx', import.meta.url), 'utf8');
@@ -440,7 +380,7 @@ check('tab pills never shrink/overlap on phone width (v2.4.1 problem 3)', () => 
 
 /* ---- v2.4.2 DNS Lab logic regressions (slices B/E/F) ---- */
 import {
-  findSpfRecords, isLikelySubdomain, snapshotHasRecords, isBlockedResolverHost,
+  findSpfRecords, isLikelySubdomain,
 } from '../src/services/dnsLabLogic.ts';
 
 check('v2.4.2 TTL unknown honesty (E10)', () => {
@@ -461,7 +401,7 @@ check('v2.4.2 health: NXDOMAIN no score, tiny subset null, subdomain caveat (B-P
     nxdomain: true, domain: 'zzqqxx-nonexistent-12345.com',
     nsCount: 0, soaPresent: false, ttls: [], ipv6Present: false,
     dnssec: 'not-signed', caaPresent: false, spfStatus: 'fail',
-    dmarcStatus: 'fail', wwwStatus: 'fail', wildcard: false,
+    dmarcStatus: 'fail', wildcard: false,
   });
   assert.equal(nx.score, null);
   assert.match(nx.caveat, /NXDOMAIN/);
@@ -469,7 +409,7 @@ check('v2.4.2 health: NXDOMAIN no score, tiny subset null, subdomain caveat (B-P
   const tiny = dnsHealthScore({
     nsCount: 2, soaPresent: null, ttls: null, ipv6Present: null,
     dnssec: 'unknown', caaPresent: null, spfStatus: 'unknown',
-    dmarcStatus: 'unknown', wwwStatus: 'unknown', wildcard: null,
+    dmarcStatus: 'unknown', wildcard: null,
   });
   assert.equal(tiny.score, null);
   assert.equal(tiny.partial, true);
@@ -477,7 +417,7 @@ check('v2.4.2 health: NXDOMAIN no score, tiny subset null, subdomain caveat (B-P
     domain: 'www.google.com',
     nsCount: 0, soaPresent: false, ttls: [300], ipv6Present: true,
     dnssec: 'not-signed', caaPresent: false, spfStatus: 'fail',
-    dmarcStatus: 'fail', wwwStatus: 'warn', wildcard: false,
+    dmarcStatus: 'fail', wildcard: false,
   });
   assert.match(sub.caveat, /apex/);
   assert.equal(isLikelySubdomain('www.google.com'), true);
@@ -488,7 +428,7 @@ check('v2.4.2 health: NXDOMAIN no score, tiny subset null, subdomain caveat (B-P
   const ttl = dnsHealthScore({
     nsCount: 4, soaPresent: true, ttls: [333000, 333000, 333000, 333000],
     ipv6Present: true, dnssec: 'validated', caaPresent: true,
-    spfStatus: 'pass', dmarcStatus: 'pass', wwwStatus: 'pass', wildcard: false,
+    spfStatus: 'pass', dmarcStatus: 'pass', wildcard: false,
   });
   const ttlCheck = ttl.checks.find((c) => c.id === 'ttl');
   assert.equal((ttlCheck.detail.match(/3d 20h/g) || []).length, 1);
@@ -517,37 +457,7 @@ await (async () => {
   pass++; console.log('ok - v2.4.2 SPF duplicate records (E15)');
 })();
 
-check('v2.4.2 snapshots salvage + cap + diff dedupe + empty guard (E11/B-P4/P7)', () => {
-  const good = makeSnapshot('google.com', { A: ['1.2.3.4'] }, 1000);
-  const corrupt = { domain: 'bad.com', at: 2000, records: { A: '1.1.1.1', MX: ['10 mail.bad.com'] } };
-  const many = Array.from({ length: 30 }, (_, i) => makeSnapshot(`d${i}.com`, { A: ['1.1.1.1'] }, i + 1));
-  const parsed = parseSnapshots(JSON.stringify([good, corrupt, ...many]));
-  assert.equal(parsed.length, 20);
-  assert.equal(parsed[0].domain, 'google.com');
-  assert.deepEqual(parsed[1].records, { MX: ['10 mail.bad.com'] });
-  const older = { domain: 'x.com', at: 1, records: { A: ['1.1.1.1', '1.1.1.1'] } };
-  const newer = { domain: 'x.com', at: 2, records: { A: ['2.2.2.2', '2.2.2.2'] } };
-  const diff = diffSnapshots(older, newer);
-  assert.deepEqual(diff.rows[0].added, ['2.2.2.2']);
-  assert.deepEqual(diff.rows[0].removed, ['1.1.1.1']);
-  assert.equal(snapshotHasRecords({}), false);
-  assert.equal(snapshotHasRecords({ A: [] }), false);
-  assert.equal(snapshotHasRecords({ A: ['1.2.3.4'] }), true);
-});
 
-check('v2.4.2 custom resolver blocks loopback/LAN/private (F-P12)', () => {
-  for (const bad of [
-    'https://127.0.0.1:8443/dns-query', 'https://192.168.1.1/dns-query',
-    'https://[::1]/dns-query', 'https://localhost/dns-query',
-    'https://10.0.0.5/dns-query', 'https://[fd00::1]/dns-query',
-    'https://169.254.169.254/dns-query', 'https://printer.local/dns-query',
-  ]) {
-    assert.equal(validateCustomResolver(bad).ok, false, bad);
-  }
-  assert.equal(validateCustomResolver('https://dns.google/resolve').ok, true);
-  assert.equal(isBlockedResolverHost('8.8.8.8'), false);
-  assert.equal(isBlockedResolverHost('::ffff:127.0.0.1'), true);
-});
 
 check('FIX2 TEAM-10 P3/P6/P8 health: iodef-only CAA warn, ~all not strict, AAAA wildcard', () => {
   assert.deepEqual(caaRestrictsIssuance(['0 iodef "mailto:a@b.com"']),
@@ -559,7 +469,7 @@ check('FIX2 TEAM-10 P3/P6/P8 health: iodef-only CAA warn, ~all not strict, AAAA 
     dnssec: 'validated', caaPresent: false,
     caaDetail: 'CAA has only an iodef reporting address — it restricts nothing, any CA may still issue certificates.',
     spfStatus: 'pass', spfDetail: 'SPF present, ends with ~all (softfail — not strict).',
-    dmarcStatus: 'pass', wwwStatus: 'pass', wildcard: false,
+    dmarcStatus: 'pass', wildcard: false,
   });
   const caa = h.checks.find((c) => c.id === 'caa');
   assert.equal(caa.status, 'warn');

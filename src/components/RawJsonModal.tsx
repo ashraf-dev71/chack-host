@@ -157,7 +157,7 @@ export function RawJsonModal({ isOpen, onClose, details, trace, lang = 'en' }: R
               id="close-raw-json-btn"
               onClick={onClose}
               aria-label={L('Close', 'বন্ধ করুন')}
-              className="grid place-items-center h-10 w-10 shrink-0 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
+              className="grid place-items-center h-11 w-11 shrink-0 rounded-lg text-slate-400 hover:text-slate-800 hover:bg-slate-100 transition-colors cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>

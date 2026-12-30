@@ -4,13 +4,9 @@
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import {
-  parseSubnet, ipv4ToBigInt, bigIntToIpv4, ipv6ToBigInt, bigIntToIpv6,
-  netmaskToPrefix, formatGroupedCount, powerOfTwoLabel, formatSubnetSummary,
-} from '../src/services/subnet.ts';
-import {
   COUNTRY_CURRENCY, COUNTRY_CALLING_CODE, currencyCodeForCountry,
   callingCodeForCountry, isTxtJunkFragment, normalizeTxtRecord,
-  normalizeTxtRecords, normalizeAnswerSet, emailScore, propagationSummary,
+  normalizeTxtRecords, normalizeAnswerSet, propagationSummary,
   propagationHeadline, propagationVerdict, PROPAGATION_RESOLVER_NAMES,
 } from '../src/services/proLogic.ts';
 import {
@@ -19,176 +15,20 @@ import {
   isWatched, addToWatchlist, removeFromWatchlist, updateWatchlistEntry,
   clearWatchlist,
 } from '../src/services/watchlist.ts';
-import {
-  buildReportRows, buildMarkdownReport, buildCsvReport, reportCsvCell,
-  reportFilename, reportSubject,
-} from '../src/services/reportExport.ts';
 
 let pass = 0;
 const check = (name, fn) => { fn(); pass++; console.log('ok -', name); };
 
-/* ================= subnet calculator (team D) ================= */
 
-check('subnet IPv4 /24 full result', () => {
-  const r = parseSubnet('192.168.1.10/24');
-  assert.equal(r.ok, true);
-  assert.equal(r.version, 4);
-  assert.equal(r.address, '192.168.1.10');
-  assert.equal(r.prefix, 24);
-  assert.equal(r.hostBits, 8);
-  assert.equal(r.network, '192.168.1.0');
-  assert.equal(r.cidr, '192.168.1.0/24');
-  assert.equal(r.broadcast, '192.168.1.255');
-  assert.equal(r.firstHost, '192.168.1.1');
-  assert.equal(r.lastHost, '192.168.1.254');
-  assert.equal(r.totalAddresses, '256');
-  assert.equal(r.usableHosts, '254');
-  assert.equal(r.netmask, '255.255.255.0');
-  assert.equal(r.wildcard, '0.0.0.255');
-});
 
-check('subnet IPv4 /30, /31 (RFC 3021), /32 + bare host route', () => {
-  const r30 = parseSubnet('10.0.0.5/30');
-  assert.deepEqual(
-    [r30.network, r30.broadcast, r30.firstHost, r30.lastHost, r30.totalAddresses, r30.usableHosts],
-    ['10.0.0.4', '10.0.0.7', '10.0.0.5', '10.0.0.6', '4', '2'],
-  );
-  const r31 = parseSubnet('192.168.1.0/31');
-  assert.deepEqual(
-    [r31.firstHost, r31.lastHost, r31.totalAddresses, r31.usableHosts, r31.netmask, r31.wildcard],
-    ['192.168.1.0', '192.168.1.1', '2', '2', '255.255.255.254', '0.0.0.1'],
-  );
-  const bare = parseSubnet('8.8.8.8');
-  assert.equal(bare.prefix, 32);
-  assert.deepEqual(
-    [bare.network, bare.broadcast, bare.firstHost, bare.lastHost, bare.totalAddresses, bare.usableHosts, bare.netmask, bare.wildcard],
-    ['8.8.8.8', '8.8.8.8', '8.8.8.8', '8.8.8.8', '1', '1', '255.255.255.255', '0.0.0.0'],
-  );
-  assert.equal(parseSubnet('  8.8.8.8/32  ').ok, true); // outer trim ok
-});
 
-check('subnet IPv4 /0 and dotted netmask input', () => {
-  const r0 = parseSubnet('1.2.3.4/0');
-  assert.deepEqual(
-    [r0.network, r0.broadcast, r0.firstHost, r0.lastHost, r0.totalAddresses, r0.usableHosts, r0.netmask, r0.wildcard],
-    ['0.0.0.0', '255.255.255.255', '0.0.0.1', '255.255.255.254', '4294967296', '4294967294', '0.0.0.0', '255.255.255.255'],
-  );
-  const dotted = parseSubnet('192.168.1.10/255.255.255.128');
-  assert.equal(dotted.prefix, 25);
-  assert.equal(dotted.network, '192.168.1.0');
-  assert.equal(dotted.broadcast, '192.168.1.127');
-  assert.equal(dotted.usableHosts, '126');
-  assert.equal(netmaskToPrefix('255.255.0.0'), 16);
-  assert.equal(netmaskToPrefix('0.0.0.0'), 0);
-  assert.equal(netmaskToPrefix('255.255.255.255'), 32);
-  assert.equal(netmaskToPrefix('255.0.255.0'), null); // non-contiguous
-  assert.equal(netmaskToPrefix('999.0.0.0'), null);
-});
 
-check('subnet IPv4 rejects garbage with typed errors, never guesses', () => {
-  const code = (s) => { const r = parseSubnet(s); assert.equal(r.ok, false, s); return r.errorCode; };
-  assert.equal(code(''), 'empty');
-  assert.equal(code('   '), 'empty');
-  assert.equal(code('192.168.1.10 /24'), 'invalid-format'); // inner space
-  assert.equal(code('192.168.1.10/24/1'), 'invalid-format');
-  assert.equal(code('192.168.1.10/'), 'invalid-prefix');
-  assert.equal(code('192.168.1.10/abc'), 'invalid-prefix');
-  assert.equal(code('192.168.1.10/-1'), 'invalid-prefix');
-  assert.equal(code('192.168.1.10/33'), 'prefix-out-of-range');
-  assert.equal(code('192.168.1.10/255.0.255.0'), 'invalid-netmask');
-  assert.equal(code('999.1.1.1/24'), 'invalid-ipv4');
-  assert.equal(code('010.0.0.1/24'), 'invalid-ipv4'); // octal-ambiguous leading zero
-  assert.equal(code('192.168.1/24'), 'invalid-ipv4');
-  assert.equal(code('example.com/24'), 'invalid-ipv4');
-  assert.match(parseSubnet('192.168.1.10/33').error, /\/0 and \/32/);
-});
 
-check('subnet IPv6 /64 exact BigInt counts, no broadcast/netmask', () => {
-  const r = parseSubnet('2001:db8::1/64');
-  assert.equal(r.ok, true);
-  assert.equal(r.version, 6);
-  assert.equal(r.network, '2001:db8::');
-  assert.equal(r.cidr, '2001:db8::/64');
-  assert.equal(r.firstHost, '2001:db8::'); // no broadcast reservation in v6
-  assert.equal(r.lastHost, '2001:db8::ffff:ffff:ffff:ffff');
-  assert.equal(r.totalAddresses, '18446744073709551616'); // 2^64 digit-exact
-  assert.equal(r.usableHosts, '18446744073709551616');
-  assert.equal(r.broadcast, undefined);
-  assert.equal(r.netmask, undefined);
-  assert.equal(r.wildcard, undefined);
-});
 
-check('subnet IPv6 bare /128, /0, bracketed, embedded IPv4 tail', () => {
-  const lo = parseSubnet('::1');
-  assert.deepEqual([lo.prefix, lo.network, lo.firstHost, lo.lastHost, lo.totalAddresses],
-    [128, '::1', '::1', '::1', '1']);
-  const all = parseSubnet('2001:db8::1/0');
-  assert.equal(all.network, '::');
-  assert.equal(all.lastHost, 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff');
-  assert.equal(all.totalAddresses, (2n ** 128n).toString());
-  assert.equal(parseSubnet('[2001:db8::1]/64').cidr, '2001:db8::/64');
-  const mapped = parseSubnet('::ffff:192.0.2.1/120');
-  assert.equal(mapped.network, '::ffff:c000:200');
-  assert.equal(mapped.totalAddresses, '256');
-  assert.equal(mapped.lastHost, '::ffff:c000:2ff');
-});
 
-check('subnet IPv6 RFC 5952 canonicalisation (longest run, tie, single zero)', () => {
-  assert.equal(parseSubnet('2001:0db8:0000:0000:0000:ff00:0042:8329/64').address,
-    '2001:db8::ff00:42:8329');
-  assert.equal(bigIntToIpv6(ipv6ToBigInt('2001:0:0:1:0:0:0:1')), '2001:0:0:1::1'); // longest wins
-  assert.equal(bigIntToIpv6(ipv6ToBigInt('2001:0:0:1:1:0:0:1')), '2001::1:1:0:0:1'); // tie: first
-  assert.equal(bigIntToIpv6(ipv6ToBigInt('2001:db8:0:1:1:1:1:1')), '2001:db8:0:1:1:1:1:1'); // 1 zero: no ::
-  assert.equal(bigIntToIpv6(0n), '::');
-  assert.equal(bigIntToIpv6((1n << 128n) - 1n), 'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff');
-});
 
-check('subnet IPv6 rejects garbage with typed errors', () => {
-  const code = (s) => { const r = parseSubnet(s); assert.equal(r.ok, false, s); return r.errorCode; };
-  assert.equal(code('2001:db8::1/129'), 'prefix-out-of-range');
-  assert.equal(code('2001:db8::1/abc'), 'invalid-prefix');
-  assert.equal(code('fe80::1%eth0/64'), 'invalid-ipv6'); // zone id meaningless here
-  assert.equal(code('2001:::1/64'), 'invalid-ipv6');
-  assert.equal(code('gggg::1/64'), 'invalid-ipv6');
-  assert.equal(code('1:2:3:4:5:6:7:8:9/64'), 'invalid-ipv6');
-  assert.equal(code('1:2:3:4:5:6:7::8/64'), 'invalid-ipv6'); // :: compresses nothing
-  assert.equal(code('::ffff:999.1.1.1/120'), 'invalid-ipv6');
-  assert.match(parseSubnet('2001:db8::1/129').error, /\/0 and \/128/);
-});
 
-check('subnet bigint round-trips + format helpers (en/bn)', () => {
-  assert.equal(bigIntToIpv4(ipv4ToBigInt('203.0.113.7')), '203.0.113.7');
-  assert.equal(ipv4ToBigInt('0.0.0.0'), 0n);
-  assert.equal(ipv4ToBigInt('255.255.255.255'), 4294967295n);
-  assert.equal(ipv4ToBigInt('1.2.3'), null);
-  assert.equal(ipv6ToBigInt('::'), 0n);
-  assert.equal(formatGroupedCount('18446744073709551616'), '18,446,744,073,709,551,616');
-  assert.equal(formatGroupedCount(1000n), '1,000');
-  assert.equal(formatGroupedCount('-1234567'), '-1,234,567');
-  assert.equal(formatGroupedCount('not-a-number'), 'not-a-number');
-  assert.equal(formatGroupedCount('1000', 'bn'), '১,০০০');
-  assert.ok(!/[0-9]/.test(formatGroupedCount('18446744073709551616', 'bn')));
-  assert.equal(powerOfTwoLabel('256'), '2^8');
-  assert.equal(powerOfTwoLabel(1n), '2^0');
-  assert.equal(powerOfTwoLabel('18446744073709551616'), '2^64');
-  assert.equal(powerOfTwoLabel('254'), null);
-  assert.equal(powerOfTwoLabel('0'), null);
-  assert.equal(powerOfTwoLabel('-8'), null);
-  assert.equal(powerOfTwoLabel('abc'), null);
-});
 
-check('subnet summary text en/bn, error result is empty string', () => {
-  const en = formatSubnetSummary(parseSubnet('192.168.1.10/24'));
-  assert.match(en, /Subnet: 192\.168\.1\.0\/24 \(IPv4\)/);
-  assert.match(en, /Broadcast: 192\.168\.1\.255/);
-  assert.match(en, /Usable hosts: 254/);
-  assert.match(en, /Netmask: 255\.255\.255\.0/);
-  const bn = formatSubnetSummary(parseSubnet('2001:db8::1/64'), 'bn');
-  assert.match(bn, /সাবনেট: 2001:db8::\/64 \(IPv6\)/);
-  assert.ok(!/Broadcast|ব্রডকাস্ট/.test(bn)); // v6 has no broadcast line
-  assert.match(bn, /মোট ঠিকানা: ১৮,৪৪৬/);
-  assert.equal(formatSubnetSummary(parseSubnet('junk')), '');
-});
 
 /* ================= currency / calling-code fallback map ================= */
 
@@ -268,75 +108,8 @@ check('normalizeTxtRecord(s): quoted chunks joined, junk/empty -> null, dedupe',
 
 const dkimItem = (r) => r.items.find((i) => i.label.startsWith('DKIM'));
 
-check('DKIM soften: SPF+DMARC pass => missing DKIM is warn at half points', () => {
-  const r = emailScore({
-    mxCount: 2, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: false, ptrOk: true,
-  });
-  assert.equal(r.dkimSoftened, true);
-  assert.equal(dkimItem(r).points, 10);
-  assert.equal(dkimItem(r).max, 20);
-  assert.equal(dkimItem(r).status, 'warn');
-  assert.match(dkimItem(r).fix, /warning, not a failure/);
-  assert.equal(r.score, 90); // 20+25+25+10+10
-  assert.match(r.headline, /warning only/);
-  // ~all (18) + quarantine (20) also clears both pass bars.
-  const soft = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 ~all', dmarcRecord: 'v=DMARC1; p=quarantine',
-    dkimFound: false, ptrOk: true,
-  });
-  assert.equal(soft.dkimSoftened, true);
-  assert.equal(soft.score, 78); // 20+18+20+10+10
-});
 
-check('DKIM soften: no soften when SPF or DMARC does not pass', () => {
-  const dmarcWeak = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=none',
-    dkimFound: false, ptrOk: true,
-  });
-  assert.equal(dmarcWeak.dkimSoftened, false);
-  assert.equal(dkimItem(dmarcWeak).points, 0);
-  assert.equal(dkimItem(dmarcWeak).status, 'fail');
-  const spfWeak = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 +all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: false, ptrOk: true,
-  });
-  assert.equal(spfWeak.dkimSoftened, false);
-  assert.equal(dkimItem(spfWeak).points, 0);
-  const bothMissing = emailScore({ mxCount: 1, dkimFound: false, ptrOk: false });
-  assert.equal(bothMissing.dkimSoftened, false);
-  assert.equal(dkimItem(bothMissing).status, 'fail');
-});
 
-check('DKIM soften: found = full pass; unknown/null-MX = no DKIM item at all', () => {
-  const found = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: true, ptrOk: true,
-  });
-  assert.equal(found.dkimSoftened, false);
-  assert.equal(dkimItem(found).points, 20);
-  assert.equal(dkimItem(found).status, 'pass');
-  assert.equal(found.score, 100);
-  const unknown = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: null, ptrOk: true,
-  });
-  assert.equal(unknown.dkimSoftened, false);
-  assert.equal(dkimItem(unknown), undefined); // unknown excluded, not zeroed
-  const nullMx = emailScore({
-    mxCount: 1, nullMx: true, spfRecord: 'v=spf1 -all',
-    dmarcRecord: 'v=DMARC1; p=reject', dkimFound: false, ptrOk: false,
-  });
-  assert.equal(nullMx.dkimSoftened, false);
-  assert.equal(dkimItem(nullMx), undefined);
-  // Bangla surface for the softened warning.
-  const bn = emailScore({
-    mxCount: 1, spfRecord: 'v=spf1 -all', dmarcRecord: 'v=DMARC1; p=reject',
-    dkimFound: false, ptrOk: true, lang: 'bn',
-  });
-  assert.match(bn.headline, /সতর্কতা/);
-  assert.match(bn.items.find((i) => i.label.includes('DKIM')).fix, /সতর্কতা/);
-});
 
 /* ================= propagation verdict ================= */
 
@@ -539,142 +312,12 @@ check('watchlist storage helpers with injected storage', () => {
 
 const rowOf = (rows, field) => rows.find((r) => r.field === field);
 
-check('report rows: empty details = Unknown everywhere, never blank/invented', () => {
-  const rows = buildReportRows({});
-  assert.ok(rows.length >= 20);
-  assert.ok(rows.every((r) => r.value.trim().length > 0), 'no blank values');
-  assert.equal(rowOf(rows, 'IP').value, 'Unknown');
-  assert.equal(rowOf(rows, 'City').value, 'Unknown');
-  assert.equal(rowOf(rows, 'Currency').value, 'Unknown');
-  assert.equal(rowOf(rows, 'Proxy').value, 'Unknown');
-  assert.equal(rowOf(rows, 'Records').value, 'Unknown'); // DNS not checked
-  assert.equal(rowOf(rows, 'SPF / DMARC / DKIM / CAA').value, 'Unknown');
-  assert.equal(rowOf(rows, 'Registration').value, 'Unknown');
-  assert.equal(rowOf(rows, 'Certificate').value, 'Unknown');
-  assert.deepEqual(buildReportRows(null), buildReportRows({}));
-  assert.deepEqual(buildReportRows('junk'), buildReportRows({}));
-  // Provider's own "Unknown" token passes through as the label, not data.
-  assert.equal(rowOf(buildReportRows({ city: 'Unknown' }), 'City').value, 'Unknown');
-  assert.equal(rowOf(buildReportRows({ city: '—' }), 'City').value, 'Unknown');
-});
 
-check('report rows: real values kept, false flags are "No" not Unknown', () => {
-  const rows = buildReportRows({
-    queriedDomain: 'example.com', ip: '93.184.216.34', type: 'IPv4',
-    city: 'Dhaka', country: 'Bangladesh', countryCode: 'BD',
-    latitude: 0, longitude: 0, // 0,0 is a real value, not missing
-    timezone: { id: 'Asia/Dhaka' }, capital: 'Dhaka',
-    currency: { code: 'BDT', name: 'Bangladeshi Taka', symbol: '৳' },
-    callingCode: '880',
-    connection: { asn: 'AS13335', isp: 'Example ISP', org: 'Example Org' },
-    security: { isProxy: false, isVpn: true, isTor: false }, // isHosting absent
-    fetchedAt: '2026-12-25T00:00:00.000Z', source: 'ipwho.is',
-  });
-  assert.equal(rowOf(rows, 'Query').value, 'example.com');
-  assert.equal(rowOf(rows, 'Coordinates').value, '0, 0');
-  assert.equal(rowOf(rows, 'Currency').value, 'BDT · Bangladeshi Taka · ৳');
-  assert.equal(rowOf(rows, 'ASN').value, 'AS13335'); // no double AS prefix
-  assert.equal(rowOf(rows, 'Proxy').value, 'No');
-  assert.equal(rowOf(rows, 'VPN').value, 'Yes');
-  assert.equal(rowOf(rows, 'Hosting / datacentre').value, 'Unknown');
-  const geoDown = buildReportRows({ ip: '1.2.3.4', geoKnown: false });
-  assert.match(rowOf(geoDown, 'Status').value, /^Unknown — geolocation/);
-});
 
-check('report rows: DNS checked-empty = None found, failed type = Unknown', () => {
-  const rows = buildReportRows({
-    dnsData: {
-      a: ['93.184.216.34'], aaaa: [], mx: [{ priority: 10, host: 'mail.example.com' }],
-      ns: ['ns1.example.com'], cname: [], txt: [], unknownTypes: ['TXT'],
-    },
-  });
-  assert.equal(rowOf(rows, 'A').value, '93.184.216.34');
-  assert.equal(rowOf(rows, 'AAAA').value, 'None found'); // checked, empty
-  assert.equal(rowOf(rows, 'MX').value, '10 mail.example.com');
-  assert.equal(rowOf(rows, 'TXT').value, 'Unknown'); // lookup failed
-  const nullMx = buildReportRows({ dnsData: { a: [], mx: [], nullMx: true } });
-  assert.match(rowOf(nullMx, 'MX').value, /^Null MX/);
-  const nx = buildReportRows({ dnsData: { nxdomain: true, a: [] } });
-  assert.match(rowOf(nx, 'Status').value, /^NXDOMAIN/);
-});
 
-check('report rows: email score unknown/partial, WHOIS + SSL sections', () => {
-  const noScore = buildReportRows({ emailScore: { score: null, partial: true } });
-  assert.equal(rowOf(noScore, 'Email score').value, 'Unknown — not enough data');
-  const partial = buildReportRows({ emailScore: { score: 78, partial: true } });
-  assert.equal(rowOf(partial, 'Email score').value, '78/100 (partial data)');
-  const full = buildReportRows({
-    dnsSecurity: {
-      spf: { status: 'pass', record: 'v=spf1 -all' },
-      dmarc: { status: 'unknown' },
-      dkim: { status: 'warn' },
-      // caa absent entirely
-    },
-    rdap: { registrar: 'Example Registrar', daysToExpiry: 400, dnssec: false, nameservers: ['ns1.example.com'] },
-    ssl: { issuer: 'Example CA', daysRemaining: 60, state: 'valid', dnsNames: ['example.com'] },
-  });
-  assert.equal(rowOf(full, 'SPF').value, 'pass — v=spf1 -all');
-  assert.equal(rowOf(full, 'DMARC').value, 'unknown');
-  assert.equal(rowOf(full, 'CAA').value, 'Unknown');
-  assert.equal(rowOf(full, 'Days to expiry').value, '400');
-  assert.equal(rowOf(full, 'DNSSEC').value, 'No');
-  assert.equal(rowOf(full, 'Days remaining').value, '60');
-  assert.equal(rowOf(full, 'Valid until').value, 'Unknown');
-});
 
-check('report markdown: title/sections/escaping/unknown footnote, bn labels', () => {
-  const md = buildMarkdownReport({
-    queriedDomain: 'example.com', ip: '93.184.216.34',
-    city: 'A|B\nC', fetchedAt: '2026-12-25T00:00:00.000Z',
-  });
-  assert.match(md, /^# CheckHost report — example\.com\n/);
-  assert.match(md, /## Geolocation/);
-  assert.match(md, /\| City \| A\\\|B C \|/); // pipe escaped, newline flattened
-  assert.match(md, /\| Currency \| Unknown \|/);
-  assert.match(md, /Unknown means the data could not be fetched/);
-  const bn = buildMarkdownReport({ queriedDomain: 'example.com' }, 'bn');
-  assert.match(bn, /^# CheckHost রিপোর্ট — example\.com/);
-  assert.match(bn, /অজানা/);
-  assert.ok(!bn.includes('| Unknown |'), 'bn report must not leak English Unknown cells');
-});
 
-check('report csv: header/CRLF/quoting/formula-injection guard, rows agree with md', () => {
-  const details = {
-    queriedDomain: 'example.com', ip: '93.184.216.34',
-    city: '=2+5', isp: 'Say "hi", then go',
-    connection: { isp: 'Say "hi", then go' },
-  };
-  const csv = buildCsvReport(details);
-  const lines = csv.split('\r\n');
-  assert.equal(lines[0], '"Section","Field","Value"');
-  assert.ok(csv.endsWith('\r\n'));
-  assert.ok(lines.some((l) => l.includes(`"'=2+5"`)), 'formula cell guarded');
-  assert.ok(lines.some((l) => l.includes('"Say ""hi"", then go"')), 'quotes doubled');
-  assert.ok(lines.some((l) => l === '"Geolocation","Currency","Unknown"'));
-  // CSV data rows == shared row builder (md/csv can never disagree).
-  assert.equal(lines.filter(Boolean).length - 1, buildReportRows(details).length);
-  const bnCsv = buildCsvReport(details, 'bn');
-  assert.equal(bnCsv.split('\r\n')[0], '"বিভাগ","বিষয়","মান"');
-  assert.equal(reportCsvCell('plain'), '"plain"');
-  assert.equal(reportCsvCell('@SUM(A1)'), `"'@SUM(A1)"`);
-  assert.equal(reportCsvCell(null), '""');
-  assert.equal(reportCsvCell(undefined), '""');
-});
 
-check('report subject + filename sanitising', () => {
-  assert.equal(reportSubject({ queriedDomain: 'example.com', ip: '1.2.3.4' }), 'example.com');
-  assert.equal(reportSubject({ ip: '1.2.3.4' }), '1.2.3.4');
-  assert.equal(reportSubject({}), 'Unknown');
-  assert.equal(reportSubject({}, 'bn'), 'অজানা');
-  assert.equal(
-    reportFilename({ queriedDomain: 'Example.COM', fetchedAt: '2026-12-25T10:00:00.000Z' }, 'md'),
-    'checkhost-example.com-2026-12-25.md',
-  );
-  assert.equal(reportFilename({ ip: '2001:db8::1' }, 'csv'), 'checkhost-2001-db8-1.csv');
-  assert.equal(reportFilename({}, 'md'), 'checkhost-report.md');
-  assert.equal(reportFilename({ queriedDomain: '../../etc/passwd' }, 'md'),
-    'checkhost-..-..-etc-passwd.md');
-});
 
 // Version derived from package.json so bumps never stale this line.
 const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;

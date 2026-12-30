@@ -25,33 +25,27 @@ CheckHost is a client-side network intelligence dashboard for developers, sysadm
 | **SSL certificate** | Issuer, validity window, days remaining, and covered names from public certificate-transparency logs (Cert Spotter, crt.sh fallback) — browsers cannot read a site's live certificate |
 | **DNS security** | SPF, DMARC, DKIM (common selectors checked: default, google, selector1/2, k1, mail, dkim, s1, s2), and CAA pass/warning/missing summary |
 | **Share & compare** | Shareable `?q=<host>` links that auto-run the lookup, plus side-by-side comparison of two hosts/IPs |
-| **DNS Lab** | Dedicated page (`#/dns-lab`, English): all 17 record types (A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, CAA, PTR, HTTPS, SVCB, DS, DNSKEY, TLSA, SSHFP, NAPTR) with live TTL countdown, copy/dig/raw JSON, DNS health score with transparent breakdown, DNSSEC validation, wildcard + dangling-CNAME takeover-risk checks, email DNS deep dive (SPF lookup count vs the 10 limit, DMARC, DKIM common selectors, BIMI, MTA-STS, TLS-RPT), resolver speed race, propagation with snapshots/change compare, root vs www vs mail, reverse DNS with FCrDNS, and a custom DoH resolver query |
-| **DNS propagation** | Same record queried across Google, Cloudflare, AliDNS, and DNS.SB DoH resolvers (CORS-verified) with match/majority and propagation % |
-| **Subdomain finder** | Unique subdomains extracted from certificate-transparency logs (Cert Spotter / crt.sh) — discovered, not exhaustive, no brute-force |
-| **Email score** | Heuristic 0–100 deliverability score: MX 20, SPF 25, DMARC 25, DKIM 20, PTR 10, with per-item points and fix suggestions |
-| **IPv6 & WebRTC leak** | Visitor's own IPv4/IPv6 detection plus WebRTC ICE candidate check against the detected public IP |
-| **Bulk check** | Up to 20 domains/IPs, concurrency-capped with cancel, per-row status, CSV/JSON export |
+| **DNS Lab** | Dedicated page (`#/dns-lab`, English): all 17 record types (A, AAAA, CNAME, MX, TXT, NS, SOA, SRV, CAA, PTR, HTTPS, SVCB, DS, DNSKEY, TLSA, SSHFP, NAPTR) with live TTL countdown, copy/dig/raw JSON, DNS health score with transparent breakdown, DNSSEC validation, wildcard + dangling-CNAME takeover-risk checks, email DNS deep dive (SPF lookup count vs the 10 limit, DMARC, DKIM common selectors, BIMI, MTA-STS, TLS-RPT), propagation across four resolvers, and reverse DNS with FCrDNS |
+| **Advanced tools** | Collapsed by default, lazy/manual only: side-by-side compare, bulk check (up to 20 hosts, CSV/JSON export), watchlist with expiry warnings, and IPv6/WebRTC leak check |
 | **Dark mode & Bangla UI** | Light/dark/system theme and English/বাংলা interface switch, both persisted |
 | **PWA & PDF report** | Installable manifest (PNG 192/512 + maskable icons) + careful service worker (network-first navigations, app shell and lazy map chunks precached for first-visit offline use, API never cached); Print / Save PDF report of the current lookup |
 | **Connectivity** | Client-side latency measurements and HTTP/HTTPS reachability checks |
 | **Security signals** | Proxy, VPN, Tor, hosting, and datacenter indicators where data is available |
-| **Cloudflare edge** | Colo, protocol, TLS, WARP, and edge response diagnostics |
-| **Device context** | Browser, operating system, local IP, and connection information |
-| **Geography** | Interactive Leaflet map with OpenStreetMap, Humanitarian OSM, OpenTopoMap, Esri street, and satellite layers, plus a Google Maps view and fullscreen controls |
+| **Geography** | Interactive Leaflet map (single OpenStreetMap style, Esri fallback if tiles fail) with fullscreen, recenter, and copy-coordinates controls |
 | **Exports** | Copy individual values, download DNS zone-style output, or inspect the raw JSON response |
 
 ## Why it is useful
 
 - **No account and no backend to maintain:** the dashboard runs in the browser and calls public HTTPS APIs directly.
 - **Designed for scanning:** related information is grouped into focused cards instead of buried in a raw response.
-- **Useful in real workflows:** copy values, switch map layers, check a record, and export results without leaving the page.
+- **Useful in real workflows:** copy values, check a record, and print or copy a summary without leaving the page.
 - **Privacy-minded by design:** this project does not run a private query database or require an application server.
 
 ## Built with
 
 - [React 19](https://react.dev/) and [TypeScript](https://www.typescriptlang.org/)
 - [Vite](https://vitejs.dev/) with [Tailwind CSS](https://tailwindcss.com/)
-- [Leaflet](https://leafletjs.com/) for interactive maps, with OpenStreetMap, OpenTopoMap, Esri, and Google Maps views
+- [Leaflet](https://leafletjs.com/) for interactive maps, with OpenStreetMap tiles (Esri street fallback)
 - [Lucide](https://lucide.dev/) for interface icons
 - Public DNS-over-HTTPS services from [Google](https://dns.google/) and [Cloudflare](https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/)
 - GitHub Actions and GitHub Pages for continuous deployment
@@ -75,7 +69,7 @@ The development server runs at [http://localhost:3000](http://localhost:3000).
 ### Production checks
 
 ```bash
-npm test       # Logic tests: pro suite + DNS Lab suite (106 checks at v2.4.2; count grows with fixes)
+npm test       # Logic tests: pro + DNS Lab + lean-cleanup suites
 npm run lint   # TypeScript check
 npm run build  # Production bundle in dist/
 npm run preview
@@ -110,6 +104,8 @@ Honest limits: the DNS Lab runs in the browser, so it cannot do AXFR zone transf
 CheckHost is a diagnostic interface, not a guarantee of ownership, safety, or availability. Results depend on the public services and third-party APIs used at request time. Do not use the tool to submit abuse reports to third parties without verification.
 
 ## Changelog
+
+- **v2.6.0** — Lean cleanup: removed Subnet Calculator, Device Diagnostics, Cloudflare Edge card (colo/latency one-liner stays in Main), NetworkDetails (ISP/ASN/VPN classification merged into Main), CT Subdomain Finder, dashboard Propagation + Email Score cards (DNS Lab propagation/email stay), Report Export (Print/PDF + Copy Summary + Raw JSON stay), hero preset chips + hero DNS Lab CTA, latency sparkline + navbar latency chip, Google Maps embed + map style switcher (single Leaflet style), DNS Lab Speed Race / Snapshots / Custom DoH resolver / root-vs-www-vs-mail table, Google latency probe + favicon image. Compare, Bulk, Watchlist, and Leak/WebRTC demoted to one collapsed "Advanced tools" section (closed by default, lazy/manual, no requests while closed); nav is now Home/IP/DNS/SSL-WHOIS/DNS Lab/Advanced/Settings (mobile bottom: Home/IP/DNS/Lab/Advanced). Consistent aurora glass cards, 44px touch targets, responsive guards for 360px phone → 768px tablet → laptop → wide desktop, dark + light. Fewer automatic requests (dashboard propagation, email PTR chain, subdomain CT fetch, Google probe gone). SEO unchanged (index.html meta, robots.txt, sitemap.xml, llms.txt untouched).
 
 - **v2.5.0** — Build/perf pass: CI now runs Node 22 (tests import `.ts` sources directly, which needs ≥22.18 — Node 20 could not run them); `tsconfig` scoped to `src` + `vite.config.ts` so the typecheck no longer scans `dist`/`docs`/`tests`/legacy files; React runtime (`react` + `react-dom` + `scheduler`) split into its own cacheable `vendor` chunk via function-form `manualChunks` (the old object form left `react-dom` in the main bundle); service worker update race fixed — the previous release's cache is kept on activate so a still-open old page can still load its lazy chunks after an update, `waitUntil` is registered synchronously in stale-while-revalidate so cache writes cannot be lost, precache is shell + main/vendor/CSS only (lazy chunks runtime-cache on first use), the shell is no longer fetched twice at install, and the cache is bumped to `checkhost-v2.5.0-shell`; tests derive the expected version from `package.json` instead of hardcoding it. Also: full audit fixes — private-IP domain leak/probe blocked, CT cache poisoning, DoH rcode/TC honesty, SPF macro/redirect + DKIM validation, expanded-IPv6 classification, RDAP identity/source, stale day-counts, DoH dedupe+45s cache + resolver health-skip + geo hedge (far fewer requests per lookup), response size caps, export escaping; UI: dark-mode contrast, desktop sidebar scroll, Ctrl+K palette trap/scroll, Settings trap + live map-style, map touch/wheel cooperative gestures, IPv6 chip wrap, single h1, BN error localization.
 

@@ -10,50 +10,45 @@ const InteractiveMap = lazy(() =>
   import('./components/InteractiveMap').then((m) => ({ default: m.InteractiveMap })),
 );
 import { GeolocationDetails } from './components/GeolocationDetails';
-import { NetworkDetails } from './components/NetworkDetails';
-import { CloudflareEdgeCard } from './components/CloudflareEdgeCard';
-import { DeviceDiagnosticsCard } from './components/DeviceDiagnosticsCard';
 import { RawJsonModal } from './components/RawJsonModal';
 import { ProInsights } from './components/ProInsights';
-import { CompareCard } from './components/CompareCard';
 const DnsLabPage = lazy(() =>
   import('./components/DnsLabPage').then((m) => ({ default: m.DnsLabPage })),
 );
-// Team D integration slots (coordinator merges): lazy so a missing/slow
-// chunk never blocks the dashboard.
+// Advanced tools are lazy AND only mounted when the section is expanded:
+// closed = no chunk download, no requests.
+const CompareCard = lazy(() =>
+  import('./components/CompareCard').then((m) => ({ default: m.CompareCard })),
+);
 const WatchlistCard = lazy(() =>
   import('./components/WatchlistCard').then((m) => ({ default: (m as any).WatchlistCard ?? m.default })),
 );
-const SubnetCalculator = lazy(() =>
-  import('./components/SubnetCalculator').then((m) => ({ default: (m as any).SubnetCalculator ?? m.default })),
+const LeakCheckCard = lazy(() =>
+  import('./components/ExtraCards').then((m) => ({ default: m.LeakCheckCard })),
 );
-const ReportExport = lazy(() =>
-  import('./components/ReportExport').then((m) => ({ default: (m as any).ReportExport ?? m.default })),
+const BulkCheckCard = lazy(() =>
+  import('./components/ExtraCards').then((m) => ({ default: m.BulkCheckCard })),
 );
 import { parseSearchHistory, parseShareQuery, sanitizeInput } from './services/proLogic';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
-import {
-  PropagationCard, SubdomainCard, EmailScoreCard, LeakCheckCard, BulkCheckCard,
-} from './components/ExtraCards';
 import { displayDomain, pick, t, type Lang } from './i18n';
-import { 
-  fetchIPDetails, 
-  fetchCloudflareTrace, 
-  measureLatencies, 
-  getClientDeviceInfo 
+import {
+  fetchIPDetails,
+  fetchCloudflareTrace,
+  measureLatencies,
 } from './services/ipService';
-import { 
-  IPDetails, 
-  CloudflareTrace, 
-  LatencyTestResult, 
-  ClientDeviceInfo, 
-  SearchHistoryItem 
+import {
+  IPDetails,
+  CloudflareTrace,
+  LatencyTestResult,
+  SearchHistoryItem,
 } from './types';
 import {
   AlertCircle, Info, Printer, FlaskConical, Search, Globe2, Network, ShieldCheck,
-  ArrowLeftRight, ListChecks, Bookmark, Calculator, Languages, SunMoon, Copy,
-  RefreshCw, Settings2, History, LayoutDashboard, X, CornerDownLeft, ArrowRight,
+  ArrowLeftRight, ListChecks, Bookmark, Languages, SunMoon, Copy,
+  RefreshCw, Settings2, History, LayoutDashboard, X, CornerDownLeft,
+  ChevronDown, Wrench, ShieldAlert,
 } from 'lucide-react';
 
 const STORAGE_KEY = 'ip_checker_recent_searches_v1';
@@ -64,19 +59,14 @@ export default function App() {
   const [cloudflareTrace, setCloudflareTrace] = useState<CloudflareTrace | null>(null);
   const [latencyResult, setLatencyResult] = useState<LatencyTestResult>({
     cloudflareLatency: null,
-    googleLatency: null,
     status: 'idle',
   });
-  const [deviceInfo, setDeviceInfo] = useState<ClientDeviceInfo>(() => getClientDeviceInfo());
-  // Real measured latency samples only (one per measure/retest) for the sparkline.
-  const [latencySamples, setLatencySamples] = useState<number[]>([]);
   const recordLatency = useCallback((result: LatencyTestResult) => {
     setLatencyResult(result);
-    const v = result.cloudflareLatency;
-    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
-      setLatencySamples((prev) => [...prev, v].slice(-14));
-    }
   }, []);
+  // Advanced tools: collapsed by default; expanding mounts (and only then
+  // downloads) Compare / Bulk / Watchlist / Leak.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRetestingLatency, setIsRetestingLatency] = useState<boolean>(false);
@@ -84,7 +74,6 @@ export default function App() {
   const [activeQuery, setActiveQuery] = useState<string>('');
   const [searchHistory, setSearchHistory] = useState<SearchHistoryItem[]>([]);
   const [isRawJsonOpen, setIsRawJsonOpen] = useState<boolean>(false);
-  const [propagationSummary, setPropagationSummary] = useState<string>('');
   const requestSeq = useRef(0);
   const myIPRef = useRef<IPDetails | null>(null);
   const lastAttemptedQueryRef = useRef<string>('');
@@ -179,6 +168,11 @@ export default function App() {
     };
     window.setTimeout(attempt, 60);
   }, []);
+
+  const openAdvanced = useCallback((id = 'advanced') => {
+    setAdvancedOpen(true);
+    openSection(id);
+  }, [openSection]);
 
   // Apply persisted reduced-motion choice on first load.
   useEffect(() => {
@@ -291,7 +285,6 @@ export default function App() {
         throw new Error(ipData.reason?.message || 'Failed to detect IP address');
       }
 
-      setDeviceInfo(getClientDeviceInfo());
     } catch (err: any) {
       if (!preserveCurrent && seq === requestSeq.current) {
         setError(err?.message || 'Could not fetch IP details. Please check your network connection.');
@@ -335,7 +328,6 @@ export default function App() {
     lastAttemptedQueryRef.current = query.trim();
     setIsLoading(true);
     setError(null);
-    setPropagationSummary('');
 
     try {
       const details = await fetchIPDetails(query.trim(), { signal: controller.signal });
@@ -397,7 +389,6 @@ export default function App() {
     lastAttemptedQueryRef.current = '';
     setLastFailedQuery('');
     setIsLoading(false);
-    setPropagationSummary('');
     try {
       const url = new URL(window.location.href);
       url.search = '';
@@ -449,7 +440,6 @@ export default function App() {
   // Refresh must never destroy the current lookup: re-run the active query,
   // and only reload "my IP" as the main result when that is what is shown.
   const handleRefresh = useCallback(() => {
-    setPropagationSummary('');
     if (activeQuery) {
       void handleSearch(activeQuery, { push: false });
       void loadInitialData(true); // background: my-IP / trace / latency
@@ -563,10 +553,16 @@ export default function App() {
     { id: 'dashboard', label: t(lang, 'navDashboard'), keywords: 'dashboard home top', Icon: LayoutDashboard, run: () => goSection('dashboard') },
     { id: 'dns', label: t(lang, 'navDns'), hint: currentDetails?.dnsData ? undefined : pick(lang, 'needs a domain lookup', 'ডোমেইন খোঁজ লাগবে'), keywords: 'dns records mx txt ns', Icon: Network, run: () => goSection('dns') },
     { id: 'ssl-whois', label: t(lang, 'navSslWhois'), keywords: 'ssl whois rdap certificate expiry', Icon: ShieldCheck, run: () => goSection('ssl-whois') },
-    { id: 'compare', label: t(lang, 'navCompare'), keywords: 'compare versus second host', Icon: ArrowLeftRight, run: () => goSection('compare') },
-    { id: 'bulk', label: t(lang, 'navBulk'), keywords: 'bulk list many check', Icon: ListChecks, run: () => goSection('bulk') },
-    { id: 'watchlist', label: t(lang, 'navWatchlist'), keywords: 'watchlist saved monitor bookmark', Icon: Bookmark, run: () => goSection('watchlist') },
-    { id: 'subnet', label: t(lang, 'navSubnet'), keywords: 'subnet cidr calculator network range', Icon: Calculator, run: () => goSection('subnet') },
+    { id: 'advanced', label: t(lang, 'navAdvanced'), keywords: 'advanced tools compare bulk watchlist leak', Icon: Wrench,
+      run: () => { setPaletteOpen(false); openAdvanced('advanced'); } },
+    { id: 'compare', label: t(lang, 'navCompare'), keywords: 'compare versus second host', Icon: ArrowLeftRight,
+      run: () => { setPaletteOpen(false); openAdvanced('compare'); } },
+    { id: 'bulk', label: t(lang, 'navBulk'), keywords: 'bulk list many check', Icon: ListChecks,
+      run: () => { setPaletteOpen(false); openAdvanced('bulk'); } },
+    { id: 'watchlist', label: t(lang, 'navWatchlist'), keywords: 'watchlist saved monitor bookmark', Icon: Bookmark,
+      run: () => { setPaletteOpen(false); openAdvanced('watchlist'); } },
+    { id: 'leak', label: t(lang, 'leakCheck'), keywords: 'leak webrtc ipv6 privacy', Icon: ShieldAlert,
+      run: () => { setPaletteOpen(false); openAdvanced('leak'); } },
     { id: 'copy-ip', label: pick(lang, 'Copy current IP', 'বর্তমান IP কপি করুন'), hint: currentDetails?.ip, keywords: 'copy ip clipboard', Icon: Copy,
       run: () => {
         setPaletteOpen(false);
@@ -578,7 +574,7 @@ export default function App() {
       } },
     { id: 'refresh', label: pick(lang, 'Refresh current view', 'বর্তমান ভিউ রিফ্রেশ করুন'), keywords: 'refresh reload retest', Icon: RefreshCw,
       run: () => { setPaletteOpen(false); handleRefresh(); } },
-    { id: 'print', label: t(lang, 'printPdf'), keywords: 'print pdf report export save', Icon: Printer,
+    { id: 'print', label: t(lang, 'printPdf'), keywords: 'print pdf save', Icon: Printer,
       run: () => { setPaletteOpen(false); handlePrint(); } },
     { id: 'lang', label: lang === 'en' ? 'ভাষা: বাংলায় বদলান' : 'Language: switch to English', keywords: 'language bangla english bhasha', Icon: Languages,
       run: () => { setPaletteOpen(false); setLang(lang === 'en' ? 'bn' : 'en'); } },
@@ -588,7 +584,7 @@ export default function App() {
         const darkNow = document.documentElement.classList.contains('dark');
         setTheme(darkNow ? 'light' : 'dark');
       } },
-    { id: 'settings', label: t(lang, 'settings'), keywords: 'settings preferences resolver map motion', Icon: Settings2,
+    { id: 'settings', label: t(lang, 'settings'), keywords: 'settings preferences resolver motion', Icon: Settings2,
       run: () => { setPaletteOpen(false); setSettingsOpen(true); } },
     ...searchHistory.slice(0, 10).map((item) => ({
       id: `history-${item.query}`,
@@ -627,6 +623,7 @@ export default function App() {
           onOpenDnsLab={openDnsLab}
           onOpenSection={openSection}
           onOpenSettings={openSettings}
+          onOpenAdvanced={() => openAdvanced('advanced')}
         />
       </ErrorBoundary>
       <div className="content-column flex-1 min-w-0 flex flex-col">
@@ -638,7 +635,6 @@ export default function App() {
         onRefresh={handleRefresh}
         onOpenSettings={openSettings}
         onOpenPalette={openPalette}
-        latency={latencyResult.cloudflareLatency}
         theme={theme}
         onThemeChange={setTheme}
         lang={lang}
@@ -684,12 +680,12 @@ export default function App() {
         className="dashboard-main flex-1 w-full max-w-[1440px] 2xl:max-w-[1680px] mx-auto px-3 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-5 sm:space-y-6"
       >
         {/* Hero: gradient glow + big heading + search (approved prototype) */}
-        <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-6 sm:px-8 sm:py-10 shadow-xl shadow-violet-500/5">
+        <section id="dashboard" className="hero scroll-mt-24 relative overflow-hidden rounded-[22px] border border-white/60 bg-white/55 backdrop-blur-xl px-3 py-5 sm:px-8 sm:py-9 shadow-xl shadow-violet-500/5">
           <div aria-hidden="true" className="hero-glow pointer-events-none absolute inset-0" />
           <div className="relative">
-            <div className="hero-copy mb-6 max-w-3xl">
+            <div className="hero-copy mb-4 sm:mb-6 max-w-3xl">
               <p className="hero-kicker">{t(lang, 'heroKicker')}</p>
-              <h1 className="mt-2 text-[32px] leading-[1.05] sm:text-5xl font-extrabold tracking-tight text-slate-900">
+              <h1 className="mt-2 text-[28px] leading-[1.08] sm:text-5xl font-extrabold tracking-tight text-slate-900">
                 {t(lang, 'heroTitle')}<br />
                 <span className="aurora-text">{t(lang, 'heroTitleAccent')}</span>
               </h1>
@@ -707,15 +703,6 @@ export default function App() {
           onOpenPalette={openPalette}
           onDeleteHistoryItem={handleDeleteHistoryItem}
         />
-            <button
-              type="button"
-              onClick={openDnsLab}
-              className="no-print mt-4 inline-flex items-center gap-2 min-h-11 px-4 rounded-full bg-white/80 hover:bg-white border border-violet-200 text-sm font-bold text-violet-700 shadow-sm transition-colors cursor-pointer"
-            >
-              <FlaskConical className="h-4 w-4" />
-              {pick(lang, 'Open DNS Lab — full DNS testing', 'DNS ল্যাব খুলুন — সম্পূর্ণ DNS পরীক্ষা')}
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
           </div>
         </section>
 
@@ -770,7 +757,8 @@ export default function App() {
           </div>
         )}
 
-        {/* IP Details Content */}
+        {/* IP Details Content — lean core order:
+            Main -> Map + Geolocation -> DNS -> WHOIS/SSL -> Advanced (collapsed) */}
         {currentDetails && (
           <>
           <div className="no-print flex flex-wrap items-center justify-end gap-2" role="toolbar" aria-label={pick(lang, 'Report actions', 'রিপোর্ট অ্যাকশন')}>
@@ -788,102 +776,23 @@ export default function App() {
             <div className="print-only md:col-span-2 xl:col-span-6">
               <h2 className="flex items-center gap-2 text-xl font-extrabold"><Logo className="h-7 w-7" />Check<span className="brand-host">Host</span> {pick(lang, 'Report', 'রিপোর্ট')} — {currentDetails.queriedDomain || currentDetails.ip}</h2>
               <p>{pick(lang, 'Generated', 'তৈরি')}: {new Date().toLocaleString(lang === 'bn' ? 'bn-BD' : undefined)}</p>
-              {propagationSummary && <p>DNS {pick(lang, 'propagation', 'প্রোপাগেশন')}: {propagationSummary}</p>}
             </div>
-            {/* Primary Hero IP Details Card */}
-            <div id="ip-lookup" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-3' : 'xl:col-span-6'}`}><ErrorBoundary lang={lang} label="main" resetKeys={[boundaryResetKey]}>
+
+            {/* Primary IP card (ISP/ASN/VPN classification + edge colo inside) */}
+            <div id="ip-lookup" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-3"><ErrorBoundary lang={lang} label="main" resetKeys={[boundaryResetKey]}>
             <MainIPCard
               lang={lang}
               details={currentDetails}
               isMyIP={isShowingMyIP}
               latencyResult={latencyResult}
-              latencySamples={latencySamples}
+              edgeColo={cloudflareTrace?.coloCity || cloudflareTrace?.colo}
               onOpenRawJson={() => setIsRawJsonOpen(true)}
               onRetestLatency={handleRetestLatency}
               isRetestingLatency={isRetestingLatency}
             />
             </ErrorBoundary></div>
 
-            {/* Comprehensive Domain & DNS Records Explorer (when domain is queried) */}
-            {currentDetails.dnsData && (
-              <div id="dns" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-3">
-              <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns" resetKeys={[boundaryResetKey]}>
-              <DomainDNSCard
-                lang={lang}
-                dnsData={currentDetails.dnsData}
-                primaryIP={currentDetails.ip}
-                onSelectIP={handleSearchAndScroll}
-              />
-              </ErrorBoundary>
-              </div>
-            )}
-
-            {/* WHOIS/RDAP + SSL certificate */}
-            <div id="ssl-whois" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-6">
-            <ErrorBoundary lang={lang} label="pro-insights" resetKeys={[boundaryResetKey]}>
-            <ProInsights
-              target={currentDetails.queriedDomain || currentDetails.ip}
-              isDomain={Boolean(currentDetails.queriedDomain)}
-              lang={lang}
-            />
-            </ErrorBoundary>
-            </div>
-
-            {/* Compare with a second host */}
-            <div id="compare" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4">
-            <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare" resetKeys={[boundaryResetKey]}>
-            <CompareCard
-              current={currentDetails}
-              currentQuery={activeQuery}
-              lang={lang}
-            />
-            </ErrorBoundary>
-            </div>
-
-            {currentDetails.queriedDomain && (
-              <>
-                <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary key={`email-${currentDetails.queriedDomain}`} lang={lang} label="email-score" resetKeys={[boundaryResetKey]}><EmailScoreCard details={currentDetails} lang={lang} /></ErrorBoundary></div>
-                <div className="bento-item md:col-span-1 xl:col-span-2">
-                <ErrorBoundary key={`prop-${currentDetails.queriedDomain}`} lang={lang} label="propagation" resetKeys={[boundaryResetKey]}>
-                <PropagationCard
-                  domain={currentDetails.queriedDomain}
-                  lang={lang}
-                  onSummary={setPropagationSummary}
-                />
-                </ErrorBoundary>
-                </div>
-                <div className="bento-item md:col-span-1 xl:col-span-2">
-                <ErrorBoundary key={`sub-${currentDetails.queriedDomain}`} lang={lang} label="subdomains" resetKeys={[boundaryResetKey]}>
-                <SubdomainCard
-                  domain={currentDetails.queriedDomain}
-                  lang={lang}
-                  onSelect={handleSearchAndScroll}
-                />
-                </ErrorBoundary>
-                </div>
-              </>
-            )}
-
-            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="leak" resetKeys={[boundaryResetKey]}><LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} /></ErrorBoundary></div>
-            <div id="bulk" className="bento-item scroll-mt-24 md:col-span-2 xl:col-span-4"><ErrorBoundary lang={lang} label="bulk" resetKeys={[boundaryResetKey]}><BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} /></ErrorBoundary></div>
-
-            {/* Team D integration slots */}
-            <div id="watchlist" className="bento-item scroll-mt-24 md:col-span-1 xl:col-span-3">
-              <ErrorBoundary lang={lang} label="watchlist" resetKeys={[boundaryResetKey]}>
-                <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading watchlist', 'ওয়াচলিস্ট লোড হচ্ছে')} />}>
-                  <WatchlistCard lang={lang} onLookup={handleSearchAndScroll} />
-                </Suspense>
-              </ErrorBoundary>
-            </div>
-            <div id="subnet" className="bento-item scroll-mt-24 md:col-span-1 xl:col-span-3">
-              <ErrorBoundary lang={lang} label="subnet" resetKeys={[boundaryResetKey]}>
-                <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading subnet calculator', 'সাবনেট ক্যালকুলেটর লোড হচ্ছে')} />}>
-                  <SubnetCalculator lang={lang} />
-                </Suspense>
-              </ErrorBoundary>
-            </div>
-
-            {/* Interactive Leaflet Map */}
+            {/* Interactive Leaflet Map (single OpenStreetMap style) */}
             <div className="print-coords print-only md:col-span-2 xl:col-span-6">
               <h2>{pick(lang, 'Location', 'অবস্থান')}</h2>
               <p>
@@ -895,7 +804,7 @@ export default function App() {
                   : `${pick(lang, 'Coordinates', 'স্থানাঙ্ক')}: ${pick(lang, 'Unknown', 'অজানা')}`}
               </p>
             </div>
-            <div className="bento-item map-bento-item md:col-span-2 xl:col-span-4">
+            <div className="bento-item map-bento-item md:col-span-2 xl:col-span-3">
             <ErrorBoundary lang={lang} label="map" resetKeys={[boundaryResetKey]}>
             <Suspense fallback={<div className="h-80 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading map', 'ম্যাপ লোড হচ্ছে')} />}>
             <InteractiveMap
@@ -912,35 +821,93 @@ export default function App() {
             </ErrorBoundary>
             </div>
 
-            {/* Geolocation Deep-Dive Grid */}
-            <div className="bento-item md:col-span-1 xl:col-span-2"><ErrorBoundary lang={lang} label="geo" resetKeys={[boundaryResetKey]}><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
+            {/* Geolocation deep-dive (currency / capital / calling code kept) */}
+            <div className="bento-item md:col-span-1 xl:col-span-3"><ErrorBoundary lang={lang} label="geo" resetKeys={[boundaryResetKey]}><GeolocationDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
 
-            {/* Network, ISP, and ASN Grid */}
-            <div className="bento-item md:col-span-1 xl:col-span-3"><ErrorBoundary lang={lang} label="network" resetKeys={[boundaryResetKey]}><NetworkDetails details={currentDetails} lang={lang} /></ErrorBoundary></div>
+            {/* Domain & DNS records (when a domain is queried) */}
+            {currentDetails.dnsData && (
+              <div id="dns" className="bento-item scroll-mt-24 md:col-span-1 xl:col-span-3">
+              <ErrorBoundary key={currentDetails.dnsData.domain} lang={lang} label="dns" resetKeys={[boundaryResetKey]}>
+              <DomainDNSCard
+                lang={lang}
+                dnsData={currentDetails.dnsData}
+                primaryIP={currentDetails.ip}
+                onSelectIP={handleSearchAndScroll}
+              />
+              </ErrorBoundary>
+              </div>
+            )}
 
-            {/* Cloudflare Edge Trace & Live Latency */}
-            <div className="bento-item md:col-span-2 xl:col-span-3">
-            <ErrorBoundary lang={lang} label="edge" resetKeys={[boundaryResetKey]}>
-            <CloudflareEdgeCard
+            {/* WHOIS/RDAP + SSL certificate (SAN names stay here) */}
+            <div id="ssl-whois" className={`bento-item scroll-mt-24 md:col-span-2 ${currentDetails.dnsData ? 'xl:col-span-6' : 'xl:col-span-3'}`}>
+            <ErrorBoundary lang={lang} label="pro-insights" resetKeys={[boundaryResetKey]}>
+            <ProInsights
+              target={currentDetails.queriedDomain || currentDetails.ip}
+              isDomain={Boolean(currentDetails.queriedDomain)}
               lang={lang}
-              trace={cloudflareTrace}
-              latency={latencyResult}
-              onRetest={handleRetestLatency}
-              isRetesting={isRetestingLatency}
             />
             </ErrorBoundary>
             </div>
 
-            {/* Client Device & Browser Diagnostics */}
-            <div className="bento-item md:col-span-2 xl:col-span-6"><ErrorBoundary lang={lang} label="device" resetKeys={[boundaryResetKey]}><DeviceDiagnosticsCard deviceInfo={deviceInfo} lang={lang} /></ErrorBoundary></div>
-
-            {/* Report export: compact bento card, not a toolbar block */}
-            <div className="bento-item md:col-span-2 xl:col-span-6">
-              <ErrorBoundary lang={lang} label="report-export" resetKeys={[boundaryResetKey]}>
-                <Suspense fallback={<div className="h-32 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading report export', 'রিপোর্ট এক্সপোর্ট লোড হচ্ছে')} />}>
-                  <ReportExport details={currentDetails} lang={lang} />
-                </Suspense>
-              </ErrorBoundary>
+            {/* Advanced tools — collapsed by default, lazy/manual only.
+                Nothing inside mounts (or fetches) until expanded. */}
+            <div id="advanced" className="bento-item no-print scroll-mt-24 md:col-span-2 xl:col-span-6">
+              <section className="glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm p-4 sm:p-6 min-w-0" aria-label={t(lang, 'navAdvanced')}>
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((v) => !v)}
+                  aria-expanded={advancedOpen}
+                  aria-controls="advanced-tools-panel"
+                  className="flex w-full min-h-11 items-center gap-3 rounded-xl px-2 py-1 text-left cursor-pointer"
+                >
+                  <span className="btn-gradient grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white shadow-md shadow-violet-500/25">
+                    <Wrench className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-base font-bold text-slate-900">{t(lang, 'navAdvanced')}</span>
+                    <span className="block text-xs text-slate-500 break-words">
+                      {pick(lang, 'Compare, bulk check, watchlist and IPv6/WebRTC leak check — loaded only when opened.',
+                        'তুলনা, বাল্ক চেক, ওয়াচলিস্ট আর IPv6/WebRTC লিক চেক — খুললেই কেবল লোড হয়।')}
+                    </span>
+                  </span>
+                  <span className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3.5 text-xs font-bold text-violet-700">
+                    {advancedOpen ? pick(lang, 'Hide', 'লুকান') : pick(lang, 'Show', 'দেখুন')}
+                    <ChevronDown className={`h-4 w-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </span>
+                </button>
+                {advancedOpen && (
+                  <div id="advanced-tools-panel" className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-start">
+                    <div id="compare" className="scroll-mt-24 lg:col-span-2 min-w-0">
+                      <ErrorBoundary key={currentDetails.queriedDomain || currentDetails.ip} lang={lang} label="compare" resetKeys={[boundaryResetKey]}>
+                        <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading compare', 'তুলনা লোড হচ্ছে')} />}>
+                          <CompareCard current={currentDetails} currentQuery={activeQuery} lang={lang} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                    <div id="bulk" className="scroll-mt-24 lg:col-span-2 min-w-0">
+                      <ErrorBoundary lang={lang} label="bulk" resetKeys={[boundaryResetKey]}>
+                        <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading bulk check', 'বাল্ক চেক লোড হচ্ছে')} />}>
+                          <BulkCheckCard lang={lang} onSelect={handleSearchAndScroll} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                    <div id="watchlist" className="scroll-mt-24 min-w-0">
+                      <ErrorBoundary lang={lang} label="watchlist" resetKeys={[boundaryResetKey]}>
+                        <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading watchlist', 'ওয়াচলিস্ট লোড হচ্ছে')} />}>
+                          <WatchlistCard lang={lang} onLookup={handleSearchAndScroll} currentQuery={activeQuery} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                    <div id="leak" className="scroll-mt-24 min-w-0">
+                      <ErrorBoundary lang={lang} label="leak" resetKeys={[boundaryResetKey]}>
+                        <Suspense fallback={<div className="h-48 rounded-2xl bg-white border border-slate-200 animate-pulse" aria-label={pick(lang, 'Loading leak check', 'লিক চেক লোড হচ্ছে')} />}>
+                          <LeakCheckCard publicIp={myIPDetails?.ip} lang={lang} />
+                        </Suspense>
+                      </ErrorBoundary>
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           </div>
           </>
@@ -973,7 +940,7 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-4 text-slate-500">
             <span>{pick(lang, 'Powered by Open Geolocation APIs', 'ওপেন জিওলোকেশন API দ্বারা চালিত')}</span>
             <span>•</span>
-            <span>{pick(lang, 'Cloudflare Edge Trace', 'Cloudflare Edge ট্রেস')}</span>
+            <span>{pick(lang, 'Cloudflare edge latency', 'Cloudflare edge লেটেন্সি')}</span>
             <span>•</span>
             <span>OpenStreetMap</span>
           </div>
@@ -1039,7 +1006,7 @@ export default function App() {
                 type="button"
                 onClick={() => setPaletteOpen(false)}
                 aria-label={pick(lang, 'Close command palette', 'কমান্ড প্যালেট বন্ধ করুন')}
-                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>

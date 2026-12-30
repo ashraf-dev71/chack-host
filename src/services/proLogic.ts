@@ -906,197 +906,19 @@ export function propagationHeadline(
     : `No majority — answers differ (largest group ${s.largestCount}/${s.responded}, ${s.percent}% share; often normal for anycast/CDN)`;
 }
 
-/** The one resolver set both the dashboard and DNS Lab propagation use.
- *  Same names, same order, same verdict logic — the two surfaces must
- *  never contradict each other. URLs live in proService DOH_RESOLVERS;
- *  dnsLabService LAB_RESOLVERS is an alias of that same array. */
+/** The resolver set DNS Lab propagation uses. URLs live in proService
+ *  DOH_RESOLVERS; dnsLabService LAB_RESOLVERS aliases that same array. */
 export const PROPAGATION_RESOLVER_NAMES = ['Google', 'Cloudflare', 'AliDNS', 'DNS.SB'] as const;
 
 /** Shared propagation verdict: summary + honest headline in one call.
- *  Dashboard and Lab both render `headline` verbatim (no-majority
- *  wording included) instead of inventing their own percentage text. */
+ *  The Lab renders `headline` verbatim (no-majority wording included)
+ *  instead of inventing its own percentage text. */
 export function propagationVerdict(
   results: PropagationResult[],
   lang: 'en' | 'bn' = 'en',
 ): { summary: PropagationSummary; headline: string } {
   const summary = propagationSummary(results);
   return { summary, headline: propagationHeadline(summary, lang) };
-}
-
-/* ---------- Subdomains from CT logs ---------- */
-export function extractSubdomains(names: string[], domain: string): string[] {
-  const root = domain.toLowerCase().replace(/\.$/, '');
-  const found = new Set<string>();
-  for (const raw of names || []) {
-    const name = String(raw || '').trim().toLowerCase().replace(/\.$/, '').replace(/^\*\./, '');
-    if (!name || name === root) continue;
-    if (name.length > 253 || name.split('.').some((label) => label.length > 63)) continue;
-    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(name)) continue;
-    if (name.endsWith(`.${root}`)) found.add(name);
-  }
-  return [...found].sort();
-}
-
-/* ---------- Email deliverability score (heuristic) ----------
-   Weights: MX 20, SPF 25 (-all full, ~all 18, ?all 10, +all 5),
-   DMARC 25 (reject 25, quarantine 20, none 10), DKIM 20, PTR 10.
-   If PTR is unknown it is excluded and the score is scaled to 100. */
-export interface EmailScoreItem {
-  label: string;
-  points: number;
-  max: number;
-  fix?: string;
-  /** 'warn' = softened item (e.g. DKIM missing but SPF+DMARC pass). */
-  status?: 'pass' | 'warn' | 'fail' | 'unknown';
-}
-
-export function emailScore(input: {
-  mxCount: number;
-  /** false = MX lookup failed; MX is then excluded, never scored 0. */
-  mxKnown?: boolean;
-  /** RFC 7505 null MX ("0 ."): domain accepts no mail by design. MX,
-   *  DKIM and PTR are then not applicable — never MX 20/20. */
-  nullMx?: boolean;
-  spfRecord?: string;
-  spfKnown?: boolean;
-  dmarcRecord?: string;
-  dmarcKnown?: boolean;
-  dkimFound: boolean | null;
-  ptrOk?: boolean | null;
-  lang?: 'en' | 'bn';
-}): {
-  /** null when too few checks are known to judge (never a fake 100/100). */
-  score: number | null;
-  items: EmailScoreItem[];
-  earned: number;
-  available: number;
-  knownCount: number;
-  totalCount: number;
-  partial: boolean;
-  /** Honest headline; missing DKIM is a warning, not a failure, when
-   *  SPF + DMARC both pass. */
-  headline: string;
-  dkimSoftened: boolean;
-} {
-  const bn = input.lang === 'bn';
-  const L = (en: string, bnText: string) => (bn ? bnText : en);
-  const items: EmailScoreItem[] = [];
-
-  if (input.nullMx) {
-    items.push({
-      label: L('MX records (null MX — accepts no mail)', 'MX রেকর্ড (নাল MX — মেইল গ্রহণ করে না)'),
-      points: 0,
-      max: 0,
-      fix: L('Null MX published: this domain deliberately accepts no mail, so MX/DKIM/PTR do not apply. SPF + DMARC below still protect against spoofing.', 'নাল MX প্রকাশিত: এই ডোমেইন ইচ্ছাকৃতভাবে মেইল গ্রহণ করে না, তাই MX/DKIM/PTR প্রযোজ্য নয়। নিচের SPF + DMARC তবু জালিয়াতি থেকে রক্ষা করে।'),
-    });
-  } else if (input.mxKnown !== false) {
-    items.push({
-      label: L('MX records', 'MX রেকর্ড'),
-      points: input.mxCount > 0 ? 20 : 0,
-      max: 20,
-      fix: input.mxCount > 0 ? undefined : L('Add MX records so the domain can receive mail.', 'ডোমেইন যাতে মেইল পেতে পারে, MX রেকর্ড যোগ করুন।'),
-    });
-  }
-
-  let spfPointsTotal: number | null = null;
-  let dmarcPointsTotal: number | null = null;
-  if (input.spfKnown !== false) {
-    let spfPoints = 0;
-    let spfFix: string | undefined = L('Add an SPF TXT record (v=spf1 ... -all).', 'SPF TXT রেকর্ড যোগ করুন (v=spf1 ... -all)।');
-    if (input.spfRecord) {
-      const parsed = parseSpf(input.spfRecord.split(' | '));
-      // Never invent a qualifier: no "all" term means no +all verdict —
-      // redirect= is a legal terminator, anything else is incomplete.
-      const allMatch = input.spfRecord.match(/(?:^|\s)([+\-~?])?all(?:\s|$)/i);
-      const qualifier = allMatch ? (allMatch[1] || '+') : null;
-      const hasRedirect = /(?:^|\s)redirect=/i.test(input.spfRecord);
-      if (parsed.status === 'pass' && qualifier === '-') { spfPoints = 25; spfFix = undefined; }
-      else if (parsed.status === 'pass' && qualifier === '~') { spfPoints = 18; spfFix = L('SPF uses ~all (softfail); move to -all when senders are confirmed.', 'SPF-এ ~all (সফটফেইল) আছে; প্রেরক নিশ্চিত হলে -all করুন।'); }
-      else if (parsed.status === 'pass' && qualifier === null && hasRedirect) { spfPoints = 18; spfFix = L('SPF redirects to another record; its strictness depends on that target — verify it ends in -all.', 'SPF অন্য রেকর্ডে রিডাইরেক্ট করে; কঠোরতা সেই টার্গেটের উপর নির্ভর করে — সেটি -all দিয়ে শেষ কিনা যাচাই করুন।'); }
-      else if (qualifier === '?') { spfPoints = 10; spfFix = L('SPF uses ?all (neutral); use -all or ~all.', 'SPF-এ ?all (নিরপেক্ষ) আছে; -all বা ~all ব্যবহার করুন।'); }
-      else if (qualifier === '+') { spfPoints = 5; spfFix = L('SPF +all lets anyone send as you — remove it.', 'SPF +all থাকলে যে কেউ আপনার নামে মেইল পাঠাতে পারে — সরিয়ে ফেলুন।'); }
-      else { spfPoints = 5; spfFix = L('SPF record is invalid or incomplete; keep one record ending in -all.', 'SPF রেকর্ডটি অবৈধ বা অসম্পূর্ণ; -all দিয়ে শেষ হওয়া একটি রেকর্ড রাখুন।'); }
-      if (parsed.detailKey === 'spf-duplicate' || parsed.detailKey === 'spf-multiple-all') {
-        spfPoints = Math.min(spfPoints, 5);
-        spfFix = L('Multiple/invalid SPF records can make receivers reject mail; keep exactly one valid record.', 'একাধিক/অবৈধ SPF রেকর্ডে মেইল বাতিল হতে পারে; ঠিক একটি বৈধ রেকর্ড রাখুন।');
-      }
-    }
-    spfPointsTotal = spfPoints;
-    items.push({ label: 'SPF', points: spfPoints, max: 25, fix: spfFix });
-  }
-
-  if (input.dmarcKnown !== false) {
-    let dmarcPoints = 0;
-    let dmarcFix: string | undefined = L('Add a DMARC record at _dmarc (v=DMARC1; p=none; then tighten).', '_dmarc-এ DMARC রেকর্ড যোগ করুন (v=DMARC1; p=none; তারপর কঠোর করুন)।');
-    if (input.dmarcRecord) {
-      const parsed = parseDmarc(input.dmarcRecord.split(' | '));
-      const policy = ['dmarc-pass', 'dmarc-none', 'dmarc-partial-pct', 'dmarc-sp-weaker'].includes(parsed.detailKey || '')
-        ? input.dmarcRecord.match(/(?:^|;)\s*p\s*=\s*([a-z]+)/i)?.[1]?.toLowerCase()
-        : undefined;
-      const pctRaw = input.dmarcRecord.match(/(?:^|;)\s*pct\s*=\s*(\d{1,3})/i)?.[1];
-      const pct = pctRaw === undefined ? 100 : Math.min(100, Number(pctRaw));
-      if (policy === 'reject') { dmarcPoints = Math.round(25 * pct / 100); dmarcFix = pct < 100 ? L(`DMARC p=reject only applies to ${pct}% of mail (pct=${pct}); raise pct to 100.`, `DMARC p=reject শুধু ${pct}% মেইলে প্রযোজ্য (pct=${pct}); pct 100 করুন।`) : undefined; }
-      else if (policy === 'quarantine') { dmarcPoints = Math.round(20 * pct / 100); dmarcFix = pct < 100 ? L(`DMARC p=quarantine only applies to ${pct}% of mail (pct=${pct}); raise pct to 100, then p=reject.`, `DMARC p=quarantine শুধু ${pct}% মেইলে প্রযোজ্য (pct=${pct}); pct 100 করে p=reject করুন।`) : L('DMARC p=quarantine is good; p=reject is strongest.', 'DMARC p=quarantine ভালো; p=reject সবচেয়ে শক্তিশালী।'); }
-      else if (policy === 'none') { dmarcPoints = 10; dmarcFix = L('DMARC p=none only monitors; move to quarantine/reject.', 'DMARC p=none শুধু পর্যবেক্ষণ করে; quarantine/reject-এ যান।'); }
-      else { dmarcPoints = 5; dmarcFix = L('DMARC record is invalid or incomplete; keep one record with p=quarantine or p=reject.', 'DMARC রেকর্ডটি অবৈধ বা অসম্পূর্ণ; p=quarantine বা p=reject সহ একটি রেকর্ড রাখুন।'); }
-      if (parsed.detailKey === 'dmarc-sp-weaker') {
-        dmarcPoints = Math.min(dmarcPoints, 15);
-        dmarcFix = L('DMARC sp= is weaker than p= — subdomains are not protected. Set sp= to match p=.', 'DMARC sp=, p=-এর চেয়ে দুর্বল — সাবডোমেইন সুরক্ষিত নয়। sp= কে p=-এর সমান করুন।');
-      }
-    }
-    dmarcPointsTotal = dmarcPoints;
-    items.push({ label: 'DMARC', points: dmarcPoints, max: 25, fix: dmarcFix });
-  }
-
-  // Missing DKIM used to zero 20 points and headline as a failure even
-  // with strict SPF + enforcing DMARC. That over-penalises: many senders
-  // sign with a custom selector we cannot see. When SPF passes
-  // (-all/~all, >=18) AND DMARC enforces (quarantine/reject, >=20),
-  // missing DKIM is a warning at half points, not a fail.
-  const spfPass = spfPointsTotal !== null && spfPointsTotal >= 18;
-  const dmarcPass = dmarcPointsTotal !== null && dmarcPointsTotal >= 20;
-  const dkimSoftened = !input.nullMx && input.dkimFound === false && spfPass && dmarcPass;
-  if (!input.nullMx && input.dkimFound !== null) {
-    items.push({
-      label: L('DKIM (common selectors)', 'DKIM (সাধারণ সিলেক্টর)'),
-      points: input.dkimFound ? 20 : dkimSoftened ? 10 : 0,
-      max: 20,
-      status: input.dkimFound ? 'pass' : dkimSoftened ? 'warn' : 'fail',
-      fix: input.dkimFound ? undefined
-        : dkimSoftened
-          ? L('No DKIM key found for common selectors — a warning, not a failure, because SPF and DMARC both pass. Enable DKIM signing (or check for a custom selector) to complete the setup.', 'সাধারণ সিলেক্টরে DKIM কী পাওয়া যায়নি — SPF ও DMARC দুটোই পাস থাকায় এটি সতর্কতা, ব্যর্থতা নয়। সেটআপ সম্পূর্ণ করতে DKIM সাইনিং চালু করুন (বা কাস্টম সিলেক্টর আছে কিনা দেখুন)।')
-          : L('Enable DKIM signing in your mail provider (a custom selector may exist that we cannot see).', 'মেইল প্রোভাইডারে DKIM সাইনিং চালু করুন (কাস্টম সিলেক্টর থাকলে তা এখানে দেখা নাও যেতে পারে)।'),
-    });
-  }
-
-  if (!input.nullMx && input.ptrOk !== null && input.ptrOk !== undefined) {
-    items.push({
-      label: L('PTR / reverse DNS (mail host)', 'PTR / রিভার্স DNS (মেইল হোস্ট)'),
-      points: input.ptrOk ? 10 : 0,
-      max: 10,
-      fix: input.ptrOk ? undefined : L('Ask the mail-server IP owner/host to set a PTR record.', 'মেইল সার্ভার IP-এর মালিক/হোস্টকে PTR রেকর্ড সেট করতে বলুন।'),
-    });
-  }
-
-  const earned = items.reduce((a, i) => a + i.points, 0);
-  const available = items.reduce((a, i) => a + i.max, 0);
-  // Rescaling a tiny known subset to /100 invents confidence: with less
-  // than half the weight known the honest score is "not enough data".
-  const score = available < 50 ? null : Math.round((earned / available) * 100);
-  const headline = score === null
-    ? L('Not enough checks could be verified to score email setup.', 'ইমেইল সেটআপ স্কোর করার মতো যথেষ্ট চেক যাচাই করা যায়নি।')
-    : dkimSoftened
-      ? L('SPF and DMARC pass; DKIM not found for common selectors (warning only).', 'SPF ও DMARC পাস; সাধারণ সিলেক্টরে DKIM পাওয়া যায়নি (শুধু সতর্কতা)।')
-      : score >= 80
-        ? L('Email authentication looks strong.', 'ইমেইল অথেনটিকেশন শক্তিশালী মনে হচ্ছে।')
-        : score >= 50
-          ? L('Email authentication is partly set up — see fixes below.', 'ইমেইল অথেনটিকেশন আংশিক সেটআপ করা — নিচের ফিক্সগুলো দেখুন।')
-          : L('Email authentication needs work — see fixes below.', 'ইমেইল অথেনটিকেশনে কাজ দরকার — নিচের ফিক্সগুলো দেখুন।');
-  return {
-    score, items, earned, available,
-    knownCount: items.filter((i) => i.max > 0).length, totalCount: 5, partial: available < 100,
-    headline, dkimSoftened,
-  };
 }
 
 /* ---------- Bulk input ---------- */
@@ -1364,53 +1186,6 @@ function punycodeDecode(input: string): string {
 
 
 
-/* ---------- User-agent parsing (order matters) ---------- */
-export function parseUserAgent(uaInput: string): { browser: string; os: string } {
-  const ua = String(uaInput || '');
-  let browser = 'Unknown Browser';
-  const versionAfter = (token: string) => ua.split(token)[1]?.split(/[\s;]/)[0] || '';
-  if (ua.includes('OPR/') || ua.includes('Opera/')) browser = `Opera ${versionAfter('OPR/') || versionAfter('Opera/')}`.trim();
-  else if (ua.includes('SamsungBrowser/')) browser = `Samsung Internet ${versionAfter('SamsungBrowser/')}`.trim();
-  else if (ua.includes('Edg/')) browser = `Microsoft Edge ${versionAfter('Edg/')}`.trim();
-  else if (ua.includes('Firefox/')) browser = `Mozilla Firefox ${versionAfter('Firefox/')}`.trim();
-  else if (ua.includes('Chrome/') || ua.includes('CriOS/')) browser = `Google Chrome ${versionAfter('Chrome/') || versionAfter('CriOS/')}`.trim();
-  else if (ua.includes('Safari/')) browser = `Apple Safari ${versionAfter('Version/')}`.trim();
-
-  let os = 'Unknown OS';
-  if (/iPhone|iPad|iPod/.test(ua)) {
-    const match = ua.match(/OS (\d+[._]\d+(?:[._]\d+)?)/);
-    os = match ? `Apple iOS ${match[1].replace(/_/g, '.')}` : 'Apple iOS';
-  } else if (ua.includes('Android')) {
-    const match = ua.match(/Android\s([0-9.]*)/);
-    os = match?.[1] ? `Android ${match[1]}` : 'Android';
-  } else if (ua.includes('Windows NT 10.0')) os = 'Windows 10/11';
-  else if (ua.includes('Windows NT 6.3')) os = 'Windows 8.1';
-  else if (ua.includes('Windows NT 6.1')) os = 'Windows 7';
-  else if (ua.includes('Mac OS X')) {
-    const match = ua.match(/Mac OS X (\d+[._]\d+[._]?\d*)/);
-    os = match ? `macOS ${match[1].replace(/_/g, '.')}` : 'macOS';
-  } else if (ua.includes('Linux')) os = 'Linux';
-  return { browser, os };
-}
-
-/* ---------- v2.3 visual math (real data only) ---------- */
-/** Clamp an email score to a 0-100 ring percentage. */
-export function scoreRingPercent(score: number): number {
-  if (!Number.isFinite(score)) return 0;
-  return Math.min(100, Math.max(0, Math.round(score)));
-}
-
-/** Bar heights (%) for a latency sparkline from REAL samples.
- *  Empty/invalid input returns [] so the UI shows an honest empty state. */
-export function sparklineBars(samples: Array<number | null | undefined>): number[] {
-  const clean = samples.filter(
-    (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
-  );
-  if (!clean.length) return [];
-  const max = Math.max(...clean);
-  return clean.map((v) => Math.max(12, Math.round((v / max) * 100)));
-}
-
 /* ---------- RDAP IANA bootstrap resolution (fallback when rdap.org fails) ----------
    IANA bootstrap files (data.iana.org/rdap/{dns,ipv4,ipv6}.json, CORS *)
    map TLDs / IP prefixes to registry RDAP base URLs. */
@@ -1540,8 +1315,6 @@ export function classifyIpAddress(ip: string): IpClass {
   }
   return 'reserved';
 }
-
-export const isPublicIp = (ip: string): boolean => classifyIpAddress(ip) === 'public';
 
 /** Honest label for a non-public IP, for error messages. */
 export function nonPublicIpMessage(ip: string): string {

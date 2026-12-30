@@ -112,7 +112,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 h-full">
       {/* WHOIS / RDAP */}
-      <section className="rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
+      <section className="glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <ScrollText className="h-5 w-5 text-blue-600" />
           {t(lang, 'whois')}
@@ -180,7 +180,7 @@ export function ProInsights({ target, isDomain, lang = 'en' }: ProInsightsProps)
       </section>
 
       {/* SSL certificate */}
-      <section className="rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6">
+      <section className="glass-card rounded-2xl bg-white border border-slate-200/90 shadow-sm p-5 sm:p-6 min-w-0">
         <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
           <Lock className="h-5 w-5 text-emerald-600" />
           {t(lang, 'ssl')}

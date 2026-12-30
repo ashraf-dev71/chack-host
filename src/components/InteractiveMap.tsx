@@ -1,26 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { 
-  MapPin, 
-  Copy, 
-  Check, 
-  ExternalLink, 
-  Crosshair,
-  Layers,
-  Globe2,
-  Maximize2,
-  Minimize2,
-  Map as MapIcon,
-  ZoomIn,
-  ZoomOut,
-  MousePointerClick,
-  Hand
+import {
+  MapPin, Copy, Check, ExternalLink, Crosshair, Maximize2, Minimize2,
+  ZoomIn, ZoomOut, Hand,
 } from 'lucide-react';
 import { pick, type Lang } from '../i18n';
 import { copyText, showToast } from './copyText';
 
-const MAP_LAYER_KEY = 'checkhost_map_layer_v1';
+/* One good tile style (OpenStreetMap). If its tiles fail to load, a
+   one-shot internal fallback to Esri street tiles keeps the map usable —
+   there is no style switcher and no Google embed. */
+const TILE_SOURCES = {
+  osm: {
+    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  },
+  esri: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+    attribution: '&copy; Esri, DeLorme, NAVTEQ',
+    maxZoom: 19,
+  },
+} as const;
+type TileSource = keyof typeof TILE_SOURCES;
 
 interface InteractiveMapProps {
   latitude: number | null;
@@ -32,49 +35,6 @@ interface InteractiveMapProps {
   domain?: string;
   lang?: Lang;
 }
-
-type MapProviderMode = 'leaflet' | 'google';
-type TileSource = 'osm' | 'osm_hot' | 'opentopo' | 'esri_street' | 'satellite';
-
-const TILE_LAYERS: Record<TileSource, { name: string; nameBn: string; tag: string; tagBn: string; url: string; attribution: string; maxZoom: number; subdomains?: string }> = {
-  osm: {
-    name: 'OpenStreetMap', nameBn: 'OpenStreetMap',
-    tag: 'Classic', tagBn: 'ক্লাসিক',
-    url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-  },
-  osm_hot: {
-    name: 'Humanitarian OSM', nameBn: 'মানবিক OSM',
-    tag: 'Vibrant Colors', tagBn: 'উজ্জ্বল রঙ',
-    url: 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, Tiles by <a href="https://www.hotosm.org/" target="_blank" rel="noopener">HOT</a>',
-    maxZoom: 19,
-    subdomains: 'abc',
-  },
-  opentopo: {
-    name: 'OpenTopoMap', nameBn: 'OpenTopoMap',
-    tag: 'Topographic & Relief', tagBn: 'ভূপ্রকৃতি ও উচ্চতা',
-    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
-    attribution: 'Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, SRTM | Map style &copy; <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a>',
-    maxZoom: 17,
-    subdomains: 'abc',
-  },
-  esri_street: {
-    name: 'World Street Map', nameBn: 'বিশ্ব সড়ক ম্যাপ',
-    tag: 'Detailed Urban', tagBn: 'বিস্তারিত শহুরে',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    attribution: '&copy; Esri, DeLorme, NAVTEQ',
-    maxZoom: 19,
-  },
-  satellite: {
-    name: 'Satellite Imagery', nameBn: 'স্যাটেলাইট ছবি',
-    tag: 'Aerial Photography', tagBn: 'আকাশ থেকে তোলা ছবি',
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: '&copy; Esri, Maxar, Earthstar Geographics',
-    maxZoom: 18,
-  },
-};
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, character => ({
@@ -104,36 +64,14 @@ export function InteractiveMap({
   const markerRef = useRef<L.Marker | null>(null);
   const tileFallbackRef = useRef(false);
 
-  const [mapMode, setMapMode] = useState<MapProviderMode>('leaflet');
-  const [activeTile, setActiveTile] = useState<TileSource>(() => {
-    try {
-      const saved = localStorage.getItem('checkhost_map_style') || localStorage.getItem(MAP_LAYER_KEY);
-      return saved && saved in TILE_LAYERS ? (saved as TileSource) : 'osm';
-    } catch { return 'osm'; }
-  });
+  const [tileSource, setTileSource] = useState<TileSource>('osm');
   const [scrollZoomOn, setScrollZoomOn] = useState(false);
   const [tileWarning, setTileWarning] = useState(false);
   const [tileRetry, setTileRetry] = useState(0);
-  const [googleLoaded, setGoogleLoaded] = useState(false);
-  const [googleInteractive, setGoogleInteractive] = useState(false);
-  const [googleTimedOut, setGoogleTimedOut] = useState(false);
   const tileStatsRef = useRef({ loaded: 0, errors: 0 });
-  const [isLayerMenuOpen, setIsLayerMenuOpen] = useState(false);
   const [copiedCoords, setCopiedCoords] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-
-  useEffect(() => {
-    try { localStorage.setItem(MAP_LAYER_KEY, activeTile); localStorage.setItem('checkhost_map_style', activeTile); } catch { /* ignore */ }
-  }, [activeTile]);
-  useEffect(() => {
-    const onStyle = (e: Event) => {
-      const v = (e as CustomEvent).detail;
-      if (typeof v === 'string' && v in TILE_LAYERS) setActiveTile(v as TileSource);
-    };
-    window.addEventListener('checkhost:map-style', onStyle);
-    return () => window.removeEventListener('checkhost:map-style', onStyle);
-  }, []);
 
   const lat = latitude === null || latitude === undefined ? NaN : Number(latitude);
   const lng = longitude === null || longitude === undefined ? NaN : Number(longitude);
@@ -186,7 +124,7 @@ export function InteractiveMap({
       tileStatsRef.current.errors++;
       if (!tileFallbackRef.current && source === 'osm' && tileStatsRef.current.loaded === 0) {
         tileFallbackRef.current = true;
-        setActiveTile('esri_street');
+        setTileSource('esri');
         return;
       }
       if (tileStatsRef.current.loaded === 0 && tileStatsRef.current.errors >= 3) {
@@ -202,7 +140,6 @@ export function InteractiveMap({
 
   // Initialize and update Leaflet Map
   useEffect(() => {
-    if (mapMode !== 'leaflet') return;
     if (!mapContainerRef.current || !hasValidCoords) {
       mapInstanceRef.current?.remove();
       mapInstanceRef.current = null;
@@ -224,14 +161,13 @@ export function InteractiveMap({
       });
 
       // Add tile layer (with one-shot fallback if the tile host fails)
-      const layerConfig = TILE_LAYERS[activeTile];
+      const layerConfig = TILE_SOURCES[tileSource];
       const tileLayer = L.tileLayer(layerConfig.url, {
         attribution: layerConfig.attribution,
         maxZoom: layerConfig.maxZoom,
-        subdomains: layerConfig.subdomains || 'abc',
       }).addTo(map);
       tileLayerRef.current = tileLayer;
-      attachTileHandlers(tileLayer, activeTile);
+      attachTileHandlers(tileLayer, tileSource);
 
       const marker = L.marker([lat, lng], {
         icon: createPinIcon(),
@@ -295,49 +231,35 @@ export function InteractiveMap({
         resizeObserver.disconnect();
       }
     };
-  }, [mapMode, lat, lng, hasValidCoords, createPinIcon, createPopupContent, city, country, ip, lang]);
+  }, [lat, lng, hasValidCoords, createPinIcon, createPopupContent, city, country, ip, lang]);
 
-  // Handle tile switch
+  // Tile fallback / retry: swap the tile layer in place.
   useEffect(() => {
-    if (mapMode !== 'leaflet' || !mapInstanceRef.current) return;
+    if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
-
-    if (tileLayerRef.current) {
-      map.removeLayer(tileLayerRef.current);
-    }
-
-    const config = TILE_LAYERS[activeTile];
+    if (tileLayerRef.current) map.removeLayer(tileLayerRef.current);
+    const config = TILE_SOURCES[tileSource];
     const newLayer = L.tileLayer(config.url, {
       attribution: config.attribution,
       maxZoom: config.maxZoom,
-      subdomains: config.subdomains || 'abc',
     }).addTo(map);
     tileLayerRef.current = newLayer;
     setTileWarning(false);
-    attachTileHandlers(newLayer, activeTile);
-  }, [activeTile, mapMode, tileRetry, attachTileHandlers]);
-
-  useEffect(() => {
-    if (mapMode !== 'leaflet' && mapInstanceRef.current) {
-      mapInstanceRef.current.remove();
-      mapInstanceRef.current = null;
-      tileLayerRef.current = null;
-      markerRef.current = null;
-    }
-  }, [mapMode]);
+    attachTileHandlers(newLayer, tileSource);
+  }, [tileSource, tileRetry, attachTileHandlers]);
 
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map) return;
     if (scrollZoomOn) map.scrollWheelZoom.enable();
     else map.scrollWheelZoom.disable();
-  }, [scrollZoomOn, mapMode, hasValidCoords]);
+  }, [scrollZoomOn, hasValidCoords]);
 
   // Ctrl+wheel zoom: non-passive listener so preventDefault actually stops
   // the browser page-zoom (React onWheel is passive at the root).
   useEffect(() => {
     const el = mapWrapperRef.current;
-    if (!el || mapMode !== 'leaflet') return;
+    if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
@@ -347,23 +269,13 @@ export function InteractiveMap({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [mapMode]);
+  }, []);
 
   useEffect(() => {
     const disarm = () => setScrollZoomOn(false);
     window.addEventListener('blur', disarm);
     return () => window.removeEventListener('blur', disarm);
   }, []);
-
-  // Google embed blank timeout: if the iframe never signals load, say so.
-  useEffect(() => {
-    if (mapMode !== 'google' || !hasValidCoords) return;
-    setGoogleInteractive(false);
-    setGoogleLoaded(false);
-    setGoogleTimedOut(false);
-    const timer = window.setTimeout(() => setGoogleTimedOut(true), 9000);
-    return () => window.clearTimeout(timer);
-  }, [mapMode, hasValidCoords, lat, lng]);
 
   // Clean up on unmount
   useEffect(() => {
@@ -416,20 +328,6 @@ export function InteractiveMap({
   };
 
   useEffect(() => {
-    if (!isLayerMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsLayerMenuOpen(false); };
-    const onClick = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest('#map-layers-btn, #map-layers-menu')) setIsLayerMenuOpen(false);
-    };
-    document.addEventListener('keydown', onKey);
-    document.addEventListener('click', onClick);
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.removeEventListener('click', onClick);
-    };
-  }, [isLayerMenuOpen]);
-
-  useEffect(() => {
     const onFullscreenChange = () => {
       const fs = document.fullscreenElement === mapWrapperRef.current;
       setIsFullscreen(fs);
@@ -446,13 +344,12 @@ export function InteractiveMap({
 
   const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
   const osmUrl = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=13/${lat}/${lng}`;
-  const googleEmbedUrl = `https://maps.google.com/maps?q=${lat},${lng}&hl=en&z=13&output=embed`;
 
   return (
     <div 
       id="interactive-map-card"
       ref={mapWrapperRef}
-      className={`relative rounded-2xl bg-white border border-slate-200/80 overflow-hidden shadow-sm flex flex-col transition-all hover:shadow-md ${isFullscreen ? 'fixed inset-0 z-50 rounded-none h-screen w-screen border-none' : ''}`}
+      className={`glass-card relative rounded-2xl bg-white border border-slate-200/80 overflow-hidden shadow-sm flex flex-col transition-all hover:shadow-md min-w-0 ${isFullscreen ? 'fixed inset-0 z-50 rounded-none h-screen w-screen border-none' : ''}`}
     >
       {/* Header bar of the map */}
       <div className="relative z-30 p-3 sm:p-5 border-b border-slate-200/80 bg-slate-50/50 flex flex-wrap items-center justify-between gap-3">
@@ -468,7 +365,7 @@ export function InteractiveMap({
               </span>
             </h2>
             <p className="text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 min-w-0">
-              <span>{hasValidCoords ? Tx('Pinpointed coordinates via OpenStreetMap & Google Maps', 'OpenStreetMap ও Google Maps দিয়ে নির্দিষ্ট স্থানাঙ্ক') : Tx('Coordinates not reported — map unavailable for this result', 'স্থানাঙ্ক জানানো হয়নি — এই ফলের জন্য ম্যাপ পাওয়া যাচ্ছে না')}</span>
+              <span>{hasValidCoords ? Tx('Pinpointed coordinates via OpenStreetMap', 'OpenStreetMap দিয়ে নির্দিষ্ট স্থানাঙ্ক') : Tx('Coordinates not reported — map unavailable for this result', 'স্থানাঙ্ক জানানো হয়নি — এই ফলের জন্য ম্যাপ পাওয়া যাচ্ছে না')}</span>
               {domain && (
                 <span className="inline-flex items-center gap-1 font-mono text-blue-700 font-semibold break-all min-w-0">
                   &bull; {domain}
@@ -480,54 +377,12 @@ export function InteractiveMap({
 
         {/* Controls & external map links */}
         <div className="relative flex items-center gap-2 flex-wrap min-w-0">
-          {hasValidCoords && <div className="flex items-center p-1 bg-slate-200/70 rounded-xl text-xs font-semibold text-slate-600">
-            <button onClick={() => setMapMode('leaflet')} className={`px-2.5 min-h-10 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${mapMode === 'leaflet' ? 'bg-white text-blue-700 shadow-xs font-bold' : 'hover:text-slate-900'}`}>
-              <MapIcon className="h-3.5 w-3.5" /><span>{Tx('Interactive Map', 'ইন্টারঅ্যাক্টিভ ম্যাপ')}</span>
-            </button>
-            <button onClick={() => setMapMode('google')} className={`px-2.5 min-h-10 rounded-lg transition-all cursor-pointer flex items-center gap-1 ${mapMode === 'google' ? 'bg-white text-blue-700 shadow-xs font-bold' : 'hover:text-slate-900'}`}>
-              <Globe2 className="h-3.5 w-3.5" /><span>{Tx('Google Maps View', 'Google Maps ভিউ')}</span>
-            </button>
-          </div>}
-          {/* Layer switcher menu */}
-          {hasValidCoords && mapMode === 'leaflet' && <div className="relative">
-            <button
-              id="map-layers-btn"
-              onClick={() => setIsLayerMenuOpen(!isLayerMenuOpen)}
-              className="flex items-center gap-1.5 px-2.5 min-h-10 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
-              title={Tx('Change map style', 'ম্যাপের ধরন বদলান')} aria-haspopup="menu" aria-expanded={isLayerMenuOpen}
-            >
-              <Layers className="h-3.5 w-3.5 text-blue-600" />
-              <span className="hidden sm:inline">{lang === 'bn' ? TILE_LAYERS[activeTile].nameBn : TILE_LAYERS[activeTile].name}</span>
-            </button>
-
-            {isLayerMenuOpen && (
-              <div id="map-layers-menu" role="menu" className="absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+6px)] w-[min(15rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)] max-h-[70dvh] overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-xl z-40 py-1.5 text-xs">
-                <div className="px-3 py-1.5 font-bold text-slate-600 uppercase tracking-wider text-[10px] border-b border-slate-100">{Tx('Open Source & Satellite Maps', 'ওপেন সোর্স ও স্যাটেলাইট ম্যাপ')}</div>
-                {(Object.keys(TILE_LAYERS) as TileSource[]).map((key) => (
-                  <button
-                    key={key}
-                    onClick={() => {
-                      setActiveTile(key);
-                      setIsLayerMenuOpen(false);
-                    }}
-                    className={`w-full text-left px-3 py-2.5 min-h-10 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                      activeTile === key ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex flex-col min-w-0 flex-1"><span className="font-medium text-slate-900 break-words">{lang === 'bn' ? TILE_LAYERS[key].nameBn : TILE_LAYERS[key].name}</span><span className="text-[10px] text-slate-500 break-words">{lang === 'bn' ? TILE_LAYERS[key].tagBn : TILE_LAYERS[key].tag}</span></div>
-                    {activeTile === key && <Check className="h-4 w-4 text-blue-600 shrink-0" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>}
-
           {/* Coordinates chip */}
-          {hasValidCoords && mapMode === 'leaflet' && (
+          {hasValidCoords && (
             <button
               id="copy-coords-btn"
               onClick={handleCopyCoordinates}
-              className="flex items-center gap-1.5 px-2.5 min-h-10 rounded-lg bg-white hover:bg-slate-100 text-xs font-mono text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 min-h-11 rounded-lg bg-white hover:bg-slate-100 text-xs font-mono text-slate-700 border border-slate-200 shadow-xs transition-colors cursor-pointer"
               title={Tx('Copy GPS coordinates', 'GPS স্থানাঙ্ক কপি করুন')}
             >
               {copiedCoords ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 text-slate-400" />}
@@ -535,16 +390,15 @@ export function InteractiveMap({
             </button>
           )}
 
-          {hasValidCoords && <button onClick={toggleFullscreen} className="h-10 w-10 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer" title={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')} aria-label={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')}>
+          {hasValidCoords && <button onClick={toggleFullscreen} className="h-11 w-11 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer" title={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')} aria-label={isFullscreen ? Tx('Exit Fullscreen', 'ফুলস্ক্রিন থেকে বের হন') : Tx('Fullscreen Map', 'ফুলস্ক্রিন ম্যাপ')}>
             {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>}
 
-          {/* Recenter button (Leaflet only; Google iframe cannot be recentred) */}
-          {hasValidCoords && mapMode === 'leaflet' && (
+          {hasValidCoords && (
             <button
               id="recenter-map-btn"
               onClick={handleRecenter}
-              className="h-10 w-10 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer"
+              className="h-11 w-11 grid place-items-center rounded-lg bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-900 border border-slate-200 shadow-xs transition-colors cursor-pointer"
               title={Tx('Recenter pin on map', 'ম্যাপে পিন আবার কেন্দ্রে আনুন')} aria-label={Tx('Recenter pin on map', 'ম্যাপে পিন আবার কেন্দ্রে আনুন')}
             >
               <Crosshair className="h-4 w-4" />
@@ -558,7 +412,7 @@ export function InteractiveMap({
               href={googleMapsUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="print-link hidden sm:inline-flex min-h-10 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
+              className="print-link hidden sm:inline-flex min-h-11 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
             >
               <span>Google Maps</span>
               <ExternalLink className="h-3 w-3 text-slate-400" />
@@ -572,7 +426,7 @@ export function InteractiveMap({
               href={osmUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="print-link hidden md:inline-flex min-h-10 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
+              className="print-link hidden md:inline-flex min-h-11 items-center gap-1 px-2.5 rounded-lg bg-white hover:bg-slate-100 text-xs font-medium text-slate-700 border border-slate-200 shadow-xs transition-colors"
             >
               <span>OSM</span>
               <ExternalLink className="h-3 w-3 text-slate-400" />
@@ -589,79 +443,47 @@ export function InteractiveMap({
       {/* Map viewport (live map never prints — coords/link above do) */}
       <div
         className={`map-viewport relative w-full print:hidden ${isFullscreen ? 'flex-1 h-full' : 'h-80 sm:h-96 min-h-[340px]'} bg-slate-100`}
-        onClick={() => { if (mapMode === 'leaflet') setScrollZoomOn(true); }}
-        onFocus={() => { if (mapMode === 'leaflet') setScrollZoomOn(true); }}
+        onClick={() => setScrollZoomOn(true)}
+        onFocus={() => setScrollZoomOn(true)}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setScrollZoomOn(false); }}
         onMouseLeave={() => setScrollZoomOn(false)}
       >
         {hasValidCoords ? (
           <>
-            {mapMode === 'leaflet'
-              ? <div ref={mapContainerRef} tabIndex={0} role="application"
+            <div ref={mapContainerRef} tabIndex={0} role="application"
                   aria-label={Tx('Interactive map. Click or focus to enable scroll zoom.', 'ইন্টারঅ্যাক্টিভ ম্যাপ। স্ক্রল জুম চালু করতে ক্লিক বা ফোকাস করুন।')}
                   className="absolute inset-0 z-0 h-full w-full outline-none focus:ring-2 focus:ring-inset focus:ring-blue-500" />
-              : <>
-                  <iframe title={Tx('Google Maps Location View', 'Google Maps অবস্থান ভিউ')} src={googleEmbedUrl}
-                    onLoad={() => setGoogleLoaded(true)}
-                    className={`absolute inset-0 z-0 h-full w-full border-0 ${googleInteractive ? '' : 'pointer-events-none'}`} loading="lazy" allowFullScreen />
-                  {!googleInteractive && (
-                    <button type="button" onClick={() => setGoogleInteractive(true)}
-                      aria-label={Tx('Tap to interact with Google Maps', 'Google Maps ব্যবহার করতে ট্যাপ করুন')}
-                      className="google-map-guard absolute inset-0 z-10 grid place-items-center bg-transparent cursor-pointer">
-                      <span className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
-                        <MousePointerClick className="h-3.5 w-3.5" aria-hidden="true" />
-                        {Tx('Tap to interact with the map', 'ম্যাপ ব্যবহার করতে ট্যাপ করুন')}
-                      </span>
-                    </button>
-                  )}
-                </>}
 
-            {mapMode === 'leaflet' && !isFullscreen && (
+            {!isFullscreen && (
               <div className="map-touch-hint hidden [@media(pointer:coarse)]:flex items-center gap-1.5 absolute bottom-3 right-3 z-10 max-w-[calc(100%-7rem)] px-3 py-2 rounded-xl bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
                 <Hand className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 {Tx('Use two fingers to move the map', 'ম্যাপ সরাতে দুই আঙুল ব্যবহার করুন')}
               </div>
             )}
-            {mapMode === 'leaflet' && !scrollZoomOn && (
+            {!scrollZoomOn && (
               <div className="pointer-events-none absolute top-3 right-3 z-10 max-w-[calc(100%-7rem)] px-3 py-2 rounded-xl bg-slate-900/80 text-white text-[11px] font-semibold shadow-md">
                 {Tx('Click map to enable scroll zoom · Ctrl + scroll zooms', 'স্ক্রল জুম চালু করতে ম্যাপে ক্লিক করুন · Ctrl + স্ক্রলে জুম')}
               </div>
             )}
-            {mapMode === 'leaflet' && tileWarning && (
+            {tileWarning && (
               <div role="alert" className="absolute inset-x-3 bottom-14 z-20 sm:left-auto sm:right-3 sm:max-w-sm px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 shadow-md flex flex-wrap items-center gap-2">
                 <span className="flex-1 min-w-40">
-                  {Tx('Map tiles are not loading (blank map) — the tile server or your connection may be blocking them. Try another layer or retry.', 'ম্যাপ টাইল লোড হচ্ছে না (ফাঁকা ম্যাপ) — টাইল সার্ভার বা কানেকশন আটকে দিতে পারে। অন্য লেয়ার চেষ্টা করুন বা আবার চেষ্টা করুন।')}
+                  {Tx('Map tiles are not loading (blank map) — the tile server or your connection may be blocking them. Please retry.', 'ম্যাপ টাইল লোড হচ্ছে না (ফাঁকা ম্যাপ) — টাইল সার্ভার বা কানেকশন আটকে দিতে পারে। আবার চেষ্টা করুন।')}
                 </span>
                 <button type="button"
                   onClick={() => { setTileWarning(false); tileFallbackRef.current = false; setTileRetry((n) => n + 1); }}
-                  className="min-h-10 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer">
+                  className="min-h-11 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer">
                   {Tx('Retry tiles', 'টাইল আবার চেষ্টা')}
                 </button>
               </div>
             )}
-            {mapMode === 'google' && googleTimedOut && !googleLoaded && (
-              <div role="alert" className="absolute inset-x-3 bottom-14 z-20 sm:left-auto sm:right-3 sm:max-w-sm px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 shadow-md flex flex-wrap items-center gap-2">
-                <span className="flex-1 min-w-40">
-                  {Tx('Google Maps embed has not loaded — if the area stays blank, it may be blocked on this network.', 'Google Maps এমবেড লোড হয়নি — জায়গাটা ফাঁকা থাকলে এই নেটওয়ার্কে তা ব্লক হতে পারে।')}
-                </span>
-                <button type="button" onClick={() => setMapMode('leaflet')}
-                  className="min-h-10 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer">
-                  {Tx('Use interactive map', 'ইন্টারঅ্যাক্টিভ ম্যাপ ব্যবহার করুন')}
-                </button>
-                <a href={googleMapsUrl} target="_blank" rel="noopener noreferrer"
-                  className="min-h-10 inline-flex items-center px-3 rounded-lg bg-white border border-amber-300 font-bold">
-                  {Tx('Open in Google Maps', 'Google Maps-এ খুলুন')}
-                </a>
-              </div>
-            )}
-
-            {mapMode === 'leaflet' && <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 bg-white/90 backdrop-blur-md p-1 rounded-xl border border-slate-200/90 shadow-md">
-              <button onClick={handleZoomIn} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom in', 'জুম ইন')} aria-label={Tx('Zoom in', 'জুম ইন')}><ZoomIn className="h-4 w-4" /></button>
-              <button onClick={handleZoomOut} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom out', 'জুম আউট')} aria-label={Tx('Zoom out', 'জুম আউট')}><ZoomOut className="h-4 w-4" /></button>
+            <div className="absolute top-3 left-3 z-10 flex flex-col gap-1.5 bg-white/90 backdrop-blur-md p-1 rounded-xl border border-slate-200/90 shadow-md">
+              <button onClick={handleZoomIn} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom in', 'জুম ইন')} aria-label={Tx('Zoom in', 'জুম ইন')}><ZoomIn className="h-4 w-4" /></button>
+              <button onClick={handleZoomOut} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-slate-100 text-slate-700 transition-colors cursor-pointer" title={Tx('Zoom out', 'জুম আউট')} aria-label={Tx('Zoom out', 'জুম আউট')}><ZoomOut className="h-4 w-4" /></button>
               <div className="h-px bg-slate-200 my-0.5" />
-              <button onClick={handleRecenter} className="grid h-10 w-10 place-items-center rounded-lg hover:bg-slate-100 text-blue-700 transition-colors cursor-pointer" title={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')} aria-label={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')}><Crosshair className="h-4 w-4" /></button>
-            </div>}
-            
+              <button onClick={handleRecenter} className="grid h-11 w-11 place-items-center rounded-lg hover:bg-slate-100 text-blue-700 transition-colors cursor-pointer" title={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')} aria-label={Tx('Recenter pin', 'পিন আবার কেন্দ্রে আনুন')}><Crosshair className="h-4 w-4" /></button>
+            </div>
+
             {/* Subtle Map Overlay Badge */}
             <div className="map-overlay-wrap absolute bottom-3 left-3 z-10 pointer-events-none">
               <div className="map-overlay-badge px-3 py-1.5 rounded-xl bg-white/95 backdrop-blur-md border border-slate-200 text-xs font-mono text-slate-700 flex flex-wrap items-center gap-x-2 gap-y-0.5 shadow-md">
@@ -677,7 +499,7 @@ export function InteractiveMap({
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center">
             <div className="p-4 rounded-full bg-blue-50 text-blue-600 mb-3">
-              <Globe2 className="h-8 w-8" />
+              <MapPin className="h-8 w-8" />
             </div>
             <h3 className="text-sm font-semibold text-slate-700">{Tx('Coordinates Not Resolved', 'স্থানাঙ্ক পাওয়া যায়নি')}</h3>
             <p className="map-placeholder-note text-xs text-slate-600 max-w-xs mt-1">

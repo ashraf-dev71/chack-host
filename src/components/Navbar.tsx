@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, ShieldCheck, Zap, Sun, Moon, Monitor, Settings2, Command } from 'lucide-react';
+import { RefreshCw, ShieldCheck, Sun, Moon, Monitor, Settings2, Command } from 'lucide-react';
 import { Logo } from './Logo';
 import { pick, t, type Lang } from '../i18n';
 import { APP_VERSION_LABEL } from '../version';
@@ -10,7 +10,6 @@ interface NavbarProps {
   currentIP?: string;
   isDetecting: boolean;
   onRefresh: () => void;
-  latency?: number | null;
   theme: ThemeChoice;
   onThemeChange: (theme: ThemeChoice) => void;
   lang: Lang;
@@ -19,7 +18,7 @@ interface NavbarProps {
   onOpenPalette?: () => void;
 }
 
-export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onThemeChange, lang, onLangChange, onOpenSettings, onOpenPalette }: NavbarProps) {
+export function Navbar({ currentIP, isDetecting, onRefresh, theme, onThemeChange, lang, onLangChange, onOpenSettings, onOpenPalette }: NavbarProps) {
   const [online, setOnline] = useState<boolean>(() => navigator.onLine !== false);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine !== false);
@@ -65,16 +64,6 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
 
         {/* Quick status badges & actions */}
         <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3 min-w-0 ml-auto">
-          {latency !== null && latency !== undefined && (
-            <div 
-              id="header-latency-badge"
-              className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono shadow-xs"
-              title={pick(lang, 'Your connection latency to the Cloudflare edge', 'Cloudflare edge-এ আপনার কানেকশনের লেটেন্সি')}
-            >
-              <Zap className="h-3.5 w-3.5 text-teal-600" />
-              <span>{latency} ms</span>
-            </div>
-          )}
 
           {currentIP && (
             <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/70 border border-slate-200/80 text-xs text-slate-700 font-mono min-w-0 max-w-[19rem]">
@@ -84,7 +73,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             </div>
           )}
 
-          <div className="flex items-center rounded-full border border-slate-200/80 bg-white/70 p-0.5 overflow-hidden" role="group" aria-label={t(lang, 'theme')}>
+          <div className="max-[479px]:hidden flex items-center rounded-full border border-slate-200/80 bg-white/70 p-0.5 overflow-hidden" role="group" aria-label={t(lang, 'theme')}>
             {([
               { value: 'light', Icon: Sun, label: pick(lang, 'Light', 'লাইট') },
               { value: 'dark', Icon: Moon, label: pick(lang, 'Dark', 'ডার্ক') },
@@ -96,7 +85,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
                 title={`${t(lang, 'theme')}: ${label}`}
                 aria-label={`${t(lang, 'theme')}: ${label}`}
                 aria-pressed={theme === value}
-                className={`h-10 w-10 grid place-items-center rounded-full cursor-pointer transition-all ${theme === value ? 'brand-gradient text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}
+                className={`h-11 w-11 grid place-items-center rounded-full cursor-pointer transition-all ${theme === value ? 'brand-gradient text-white shadow-sm' : 'text-slate-500 hover:bg-slate-100'}`}
               >
                 <Icon className="h-4 w-4" />
               </button>
@@ -107,7 +96,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             onClick={() => onLangChange(lang === 'en' ? 'bn' : 'en')}
             title={t(lang, 'language')}
             aria-label={t(lang, 'language')}
-            className="px-2 sm:px-3 min-h-10 rounded-full text-xs font-bold bg-white/70 hover:bg-white text-slate-700 border border-slate-200/80 transition-colors cursor-pointer whitespace-nowrap"
+            className="px-2.5 sm:px-3 min-h-11 rounded-full text-xs font-bold bg-white/70 hover:bg-white text-slate-700 border border-slate-200/80 transition-colors cursor-pointer whitespace-nowrap"
           >
             {lang === 'en' ? 'বাংলা' : 'EN'}
           </button>
@@ -118,7 +107,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
               onClick={onOpenPalette}
               title={`${t(lang, 'commandPalette')} (Ctrl+K)`}
               aria-label={`${t(lang, 'commandPalette')} (Ctrl+K)`}
-              className="max-[399px]:hidden grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
+              className="max-[399px]:hidden grid h-11 w-11 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
             >
               <Command className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -129,7 +118,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
               onClick={onOpenSettings}
               title={t(lang, 'settings')}
               aria-label={t(lang, 'settings')}
-              className="grid h-10 w-10 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
+              className="grid h-11 w-11 place-items-center rounded-full bg-white/70 hover:bg-white text-slate-600 border border-slate-200/80 transition-colors cursor-pointer"
             >
               <Settings2 className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -138,7 +127,7 @@ export function Navbar({ currentIP, isDetecting, onRefresh, latency, theme, onTh
             id="nav-refresh-btn"
             onClick={onRefresh}
             disabled={isDetecting}
-            className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-10 min-w-10 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
+            className="flex items-center justify-center gap-2 px-2 sm:px-4 min-h-11 min-w-11 rounded-full text-xs sm:text-sm font-semibold bg-white/70 hover:bg-white active:scale-95 text-slate-700 border border-slate-200/80 transition-all cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed shadow-xs hover:border-violet-300"
             title={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
             aria-label={pick(lang, 'Refresh — re-runs the current lookup', 'রিফ্রেশ — বর্তমান খোঁজটি আবার চালায়')}
           >

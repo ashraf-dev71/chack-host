@@ -375,20 +375,6 @@ html.dark .kbd-chip { color: #94a3b8; background: rgba(30,41,59,.8); }
     box-shadow: 0 2px 4px rgba(15,23,42,.05), 0 24px 44px -20px rgba(124,58,237,.38);
   }
 }
-.score-ring {
-  width: 64px; height: 64px; border-radius: 50%; flex-shrink: 0;
-  display: grid; place-items: center; transition: background .6s ease;
-}
-.score-ring span {
-  width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
-  background: #fff; font-size: 19px; font-weight: 850; letter-spacing: -.4px;
-}
-html.dark .score-ring span { background: #0f172a; }
-.latency-spark { display: flex; align-items: flex-end; gap: 3px; height: 36px; margin-top: 8px; max-width: 220px; }
-.latency-spark i {
-  flex: 1; min-height: 4px; border-radius: 4px 4px 2px 2px;
-  background: linear-gradient(180deg, #22d3ee, #8b5cf6);
-}
 
 /* Sidebar dashboard: icon rail on laptop, full labels on xl, hidden below lg */
 .sidebar { display: none; }
@@ -467,12 +453,9 @@ html.dark .bottom-nav { background: rgba(15,23,42,.85); }
 @media print {
   .sidebar, .bottom-nav { display: none !important; }
   .content-column { padding-bottom: 0 !important; }
-  .score-ring { background: none !important; }
-  .latency-spark i { background: #94a3b8 !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   html:not(.motion-full) .sidebar-item,
-  html:not(.motion-full) .score-ring { transition: none; }
   html:not(.motion-full) .sidebar-item:hover { transform: none; }
   html:not(.motion-full) .sidebar-live-dot { animation: none; }
 }
@@ -653,15 +636,6 @@ html.dark .animate-pulse .bg-white, html.dark .animate-pulse.bg-white {
 /* Copy-success tick pop */
 @keyframes tick-pop { 0% { transform: scale(.4); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
 .text-emerald-600 > svg, svg.text-emerald-600 { animation: tick-pop .3s ease; }
-/* Score ring smooth sweep */
-.score-ring { transition: background .7s ease; }
-@media (prefers-reduced-motion: reduce) {
-  html:not(.motion-full) .animate-pulse .bg-white,
-  html:not(.motion-full) .animate-pulse.bg-white,
-  html:not(.motion-full) svg.text-emerald-600 { animation: none !important; }
-  html:not(.motion-full) button:active:not(:disabled) { transform: none; }
-  html:not(.motion-full) .dns-tabs > button::after { transition: none; }
-}
 @media (max-height: 500px) and (orientation: landscape) {
   .live-version-pill { display: none !important; }
 }
@@ -817,18 +791,6 @@ html.dark .settings-select { background: #1e293b; color: #f1f5f9; border-color: 
   .dns-tabs { flex-wrap: nowrap; overflow-x: auto; }
 }
 
-/* Sparkline: capped, rounded bars (not full-width blocks) */
-.latency-spark i { max-width: 18px; border-radius: 5px 5px 2px 2px; }
-
-/* Hover-lift must not move the live map or cards with open popovers */
-@media (hover: hover) {
-  .bento-grid .bento-item.map-bento-item:hover > div,
-  .bento-grid .bento-item:has(.leaflet-popup):hover > div,
-  .bento-grid .bento-item:has([role='menu']):hover > div,
-  .bento-grid .bento-item:has([role='dialog']):hover > div {
-    transform: none;
-  }
-}
 
 /* Reduced motion chosen in Settings (html.reduce-motion) */
 html.reduce-motion .hero, html.reduce-motion .bento-item,
@@ -932,4 +894,54 @@ html.dark .settings-header { background: rgba(15,23,42,.97); }
 /* H5: cooperative touch — page keeps one-finger vertical scroll over map */
 .map-viewport .leaflet-container { touch-action: pan-y; }
 .map-touch-hint { pointer-events: none; }
-.google-map-guard { touch-action: pan-y; }
+
+/* ---- v2.6.0 lean cleanup: one aurora-glass card surface everywhere ---- */
+.glass-card {
+  background: linear-gradient(160deg, rgba(255,255,255,.94), rgba(255,255,255,.80)) !important;
+  border-color: rgba(167,139,250,.30) !important;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 16px 36px -20px rgba(124,58,237,.30);
+}
+html.dark .glass-card {
+  background: linear-gradient(160deg, rgba(15,23,42,.92), rgba(15,23,42,.78)) !important;
+  border-color: rgba(167,139,250,.28) !important;
+  box-shadow: 0 1px 2px rgba(0,0,0,.35), 0 16px 36px -20px rgba(124,58,237,.45);
+}
+@media print {
+  .glass-card { background: #fff !important; backdrop-filter: none; box-shadow: none !important; }
+}
+/* Touch targets: 44px minimum height everywhere */
+button, [role='tab'] { min-height: 44px; }
+.settings-seg-btn { min-height: 44px; }
+.sidebar-item { min-height: 48px; }
+.bottom-nav-item { min-height: 52px; justify-content: center; }
+/* No horizontal scroll / clipping at any width: long IPs, domains and
+   record values wrap; tables and pre blocks stay inside their card. */
+html, body { overflow-x: clip; }
+.bento-item, .glass-card { min-width: 0; max-width: 100%; }
+.bento-item :where(h1, h2, h3, span, a, li, label) { overflow-wrap: anywhere; }
+table { max-width: 100%; }
+pre, code { max-width: 100%; }
+/* 360px small phone: tighter hero so the Check button clears the fold,
+   search row wraps cleanly instead of squeezing the input. */
+@media (max-width: 480px) {
+  .hero { padding-top: .9rem !important; padding-bottom: 1rem !important; }
+  .hero-copy { margin-bottom: .8rem !important; }
+  .hero-copy h1 { font-size: 1.55rem !important; }
+  .hero-copy p { font-size: .85rem; }
+  .search-shell { padding: .4rem; gap: .4rem; }
+  .search-shell .search-input-wrap { flex: 1 1 9rem; }
+}
+@media (max-width: 380px) {
+  .glass-card { padding-left: 1rem; padding-right: 1rem; }
+  .bottom-nav-item span { font-size: 9.5px; }
+}
+/* 768px tablet: two balanced columns (bento md tier), map not too tall */
+@media (min-width: 768px) and (max-width: 1279px) {
+  #interactive-map-card:not(.fixed) .map-viewport { height: 380px; min-height: 380px; }
+}
+/* Wide desktop */
+@media (min-width: 1680px) {
+  .bento-grid { gap: 1.5rem; }
+}

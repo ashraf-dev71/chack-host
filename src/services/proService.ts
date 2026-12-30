@@ -1,6 +1,5 @@
 import type { DnsSecurityData, RdapInfo, SslInfo, VisitorIps } from '../types';
 import {
-  extractSubdomains,
   isValidIpv6,
   normalizeTxtRecords,
   parseCaaRecord,
@@ -8,7 +7,6 @@ import {
   parseDmarc,
   parseRdapDomain,
   parseRdapIp,
-  propagationVerdict,
   rdapBootstrapBase,
   parseSoaRecord,
   parseSpf,
@@ -17,7 +15,6 @@ import {
   daysUntil,
   selectCrtShCert,
   selectSslCert,
-  type PropagationResult,
 } from './proLogic.ts';
 
 export type { VisitorIps } from '../types';
@@ -149,11 +146,6 @@ export async function fetchWithTimeout(
   return res;
 }
 
-/** True only when the CALLER cancelled — a fetchWithTimeout timeout also
- *  surfaces as an abort and must go through retry/fallback, not be
- *  swallowed as "user cancelled" (that left WHOIS skeletons forever). */
-export const isCallerAbort = (signal?: AbortSignal): boolean => Boolean(signal?.aborted);
-
 /** Improvement: identical concurrent requests (dashboard + compare +
  *  bulk asking for the same SSL/subdomain data) share one network run. */
 const inFlight = new Map<string, Promise<any>>();
@@ -213,7 +205,7 @@ export interface DohJsonResult {
  * bulk and compare ask the same name/type repeatedly — one network run
  * serves them all. Cache lives in sessionStorage (survives in-tab
  * navigation, gone with the tab); in-flight dedupe is in-memory.
- * Propagation and speed races deliberately bypass this: they query each
+ * Propagation deliberately bypasses this: it queries each
  * resolver directly (dohFrom) because comparing/timing resolvers is
  * the whole point. */
 export const DOH_CACHE_TTL_MS = 45 * 1000;
@@ -547,7 +539,7 @@ async function fetchRdapInner(query: string, isIP: boolean): Promise<RdapInfo> {
  * Browsers cannot read a site's live certificate, so this shows the newest
  * publicly logged certificate for the domain instead.
  *
- * CT cache (shared by SSL + subdomains, so Bulk/Compare/dashboard do not
+ * CT cache (shared by SSL surfaces, so Bulk/Compare/dashboard do not
  * each re-hit rate-limited CT APIs): localStorage + in-memory, 12h TTL
  * for positive results, 30m for a definitive "both sources answered
  * empty" negative. Failures are never negative-cached — a retry must
@@ -557,17 +549,13 @@ async function fetchRdapInner(query: string, isIP: boolean): Promise<RdapInfo> {
  */
 export const CT_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 export const CT_NEGATIVE_TTL_MS = 30 * 60 * 1000;
-const CT_CACHE_PREFIX = 'checkhost_ct_v2:'; // v2: v1 could hold poisoned empty subdomains
+const CT_CACHE_PREFIX = 'checkhost_ct_v2:';
 
 interface CtCacheEntry {
   at: number;
   ssl?: SslInfo | null;
-  subdomains?: string[] | null;
-  subdomainsTruncated?: boolean;
   sslNegativeAt?: number;
-  subdomainsNegativeAt?: number;
   sslAt?: number;
-  subdomainsAt?: number;
 }
 const ctMemoryCache = new Map<string, CtCacheEntry>();
 
@@ -584,15 +572,8 @@ function readCtCache(domain: string): CtCacheEntry | null {
     const entry: CtCacheEntry = {
       at: parsed.at,
       ssl: parsed.ssl && typeof parsed.ssl === 'object' ? parsed.ssl : undefined,
-      // An empty cached list is poison, never a verdict — ignore it.
-      subdomains: Array.isArray(parsed.subdomains) && parsed.subdomains.length
-        ? parsed.subdomains.filter((n: any) => typeof n === 'string') : undefined,
-      subdomainsTruncated: parsed.subdomainsTruncated === true,
       sslNegativeAt: typeof parsed.sslNegativeAt === 'number' ? parsed.sslNegativeAt : undefined,
-      subdomainsNegativeAt: typeof parsed.subdomainsNegativeAt === 'number'
-        ? parsed.subdomainsNegativeAt : undefined,
       sslAt: typeof parsed.sslAt === 'number' ? parsed.sslAt : undefined,
-      subdomainsAt: typeof parsed.subdomainsAt === 'number' ? parsed.subdomainsAt : undefined,
     };
     ctMemoryCache.set(key, entry);
     return entry;
@@ -601,33 +582,12 @@ function readCtCache(domain: string): CtCacheEntry | null {
   }
 }
 
-export const SUBDOMAINS_CAP = 2000;
-export type SubdomainList = string[] & { truncated?: boolean };
-function capSubdomains(list: string[]): SubdomainList {
-  const capped = list.slice(0, SUBDOMAINS_CAP) as SubdomainList;
-  if (list.length > SUBDOMAINS_CAP) capped.truncated = true;
-  return capped;
-}
-
 function writeCtCache(domain: string, patch: Partial<CtCacheEntry>): void {
   const key = domain.toLowerCase();
   const cleanPatch = { ...patch };
-  // Cache poisoning guard: an empty subdomain list from ONE source must
-  // never be cached (or overwrite a good list). Empty is only ever the
-  // both-sources negative (subdomainsNegativeAt).
-  if (Array.isArray(cleanPatch.subdomains)) {
-    if (!cleanPatch.subdomains.length) {
-      delete cleanPatch.subdomains;
-      delete cleanPatch.subdomainsTruncated;
-    } else if (cleanPatch.subdomains.length > SUBDOMAINS_CAP) {
-      cleanPatch.subdomains = cleanPatch.subdomains.slice(0, SUBDOMAINS_CAP);
-      cleanPatch.subdomainsTruncated = true;
-    }
-  }
   const entry: CtCacheEntry = { ...(readCtCache(key) || { at: Date.now() }), ...cleanPatch };
   if (cleanPatch.ssl) entry.sslAt = Date.now();
-  if (cleanPatch.subdomains) entry.subdomainsAt = Date.now();
-  entry.at = Math.max(entry.sslAt || 0, entry.subdomainsAt || 0, entry.at || 0) || Date.now();
+  entry.at = Math.max(entry.sslAt || 0, entry.at || 0) || Date.now();
   ctMemoryCache.set(key, entry);
   try {
     if (typeof localStorage !== 'undefined') {
@@ -638,44 +598,24 @@ function writeCtCache(domain: string, patch: Partial<CtCacheEntry>): void {
 
 export interface CachedCt {
   ssl: SslInfo | null;
-  subdomains: string[] | null;
-  subdomainsTruncated: boolean;
   cachedAt: number;
   ageMs: number;
   sslNegative: boolean;
-  subdomainsNegative: boolean;
 }
 
-/** Fresh cached CT data for a domain, or null. UI can render SSL days /
- *  subdomains instantly from this and label them cached. */
+/** Fresh cached CT data for a domain, or null. UI can render SSL days
+ *  instantly from this and label them cached. */
 export function getCachedCt(domain: string): CachedCt | null {
   const entry = readCtCache(domain);
   if (!entry) return null;
   const now = Date.now();
   const sslAt = entry.sslAt ?? entry.at;
-  const subdomainsAt = entry.subdomainsAt ?? entry.at;
   const ssl = now - sslAt < CT_CACHE_TTL_MS && entry.ssl
     ? { ...refreshSslInfo(entry.ssl, new Date(now)), cached: true, cacheAgeMs: now - sslAt } : null;
-  const subdomains = now - subdomainsAt < CT_CACHE_TTL_MS && Array.isArray(entry.subdomains) && entry.subdomains.length
-    ? entry.subdomains : null;
   const sslNegative = Boolean(entry.sslNegativeAt &&
     now - entry.sslNegativeAt < CT_NEGATIVE_TTL_MS);
-  const subdomainsNegative = Boolean(entry.subdomainsNegativeAt &&
-    now - entry.subdomainsNegativeAt < CT_NEGATIVE_TTL_MS);
-  if (!ssl && !subdomains && !sslNegative && !subdomainsNegative) return null;
-  return { ssl, subdomains, subdomainsTruncated: Boolean(subdomains && entry.subdomainsTruncated), cachedAt: entry.at, ageMs: now - entry.at, sslNegative, subdomainsNegative };
-}
-
-export function getCachedSslInfo(domain: string): SslInfo | null {
-  return getCachedCt(domain)?.ssl ?? null;
-}
-
-export function getCachedSubdomains(domain: string): SubdomainList | null {
-  const cached = getCachedCt(domain);
-  if (!cached?.subdomains) return null;
-  const list = [...cached.subdomains] as SubdomainList;
-  if (cached.subdomainsTruncated) list.truncated = true;
-  return list;
+  if (!ssl && !sslNegative) return null;
+  return { ssl, cachedAt: entry.at, ageMs: now - entry.at, sslNegative };
 }
 
 export function clearCtCache(domain?: string): void {
@@ -723,18 +663,11 @@ async function fetchCrtShEntries(query: string): Promise<any[]> {
 }
 
 function cacheFromSpotterIssuances(domain: string, issuances: any[]): {
-  ssl: SslInfo | null; subdomains: SubdomainList;
+  ssl: SslInfo | null;
 } {
   const ssl = selectSslCert(issuances, domain);
-  const names = issuances.flatMap((i: any) => (Array.isArray(i?.dns_names) ? i.dns_names : []));
-  const subdomains = capSubdomains(extractSubdomains(names, domain));
-  writeCtCache(domain, {
-    ...(ssl ? { ssl: { ...ssl, fetchedAt: new Date().toISOString() } } : {}),
-    ...(subdomains.length
-      ? { subdomains: [...subdomains], subdomainsTruncated: subdomains.truncated }
-      : {}),
-  });
-  return { ssl, subdomains };
+  if (ssl) writeCtCache(domain, { ssl: { ...ssl, fetchedAt: new Date().toISOString() } });
+  return { ssl };
 }
 
 export function fetchSslInfo(domain: string, signal?: AbortSignal): Promise<SslInfo> {
@@ -899,67 +832,7 @@ export async function fetchDnsSecurity(
 
 export { parseSoaRecord, parseSrvRecord, parseCaaRecord };
 
-/* ---------- DNS propagation across public DoH resolvers ----------
-   Same resolver set + same verdict logic as DNS Lab (DOH_RESOLVERS /
-   propagationVerdict) — dashboard and Lab must never contradict. */
-const TYPE_CODES: Record<string, number> = {
-  A: 1, NS: 2, CNAME: 5, SOA: 6, PTR: 12, MX: 15, TXT: 16, AAAA: 28, SRV: 33, CAA: 257,
-};
-
-export async function fetchPropagation(
-  domain: string, type: string, signal?: AbortSignal,
-): Promise<PropagationResult[]> {
-  const code = TYPE_CODES[type];
-  if (!code) {
-    return DOH_RESOLVERS.map((resolver) => ({ resolver: resolver.name, answers: null, error: 'Unsupported record type' }));
-  }
-  return Promise.all(
-    DOH_RESOLVERS.map(async (resolver): Promise<PropagationResult> => {
-      try {
-        const res = await fetchWithTimeout(resolver.url(domain, type), 7000, {
-          headers: { accept: 'application/dns-json' },
-        }, signal);
-        if (!res.ok) return { resolver: resolver.name, answers: null, error: `HTTP ${res.status}` };
-        const data = await res.json();
-        if (data?.TC === true) {
-          return { resolver: resolver.name, answers: null, error: 'Truncated (TC) answer' };
-        }
-        if (typeof data?.Status === 'number' && data.Status !== 0 && data.Status !== 3) {
-          return { resolver: resolver.name, answers: null, error: `DNS status ${data.Status}` };
-        }
-        const rawAnswers = Array.isArray(data.Answer)
-          ? data.Answer.filter((a: any) => a?.type === code && typeof a?.data === 'string').map((a: any) => a.data)
-          : [];
-        // TXT: join quoted chunks, drop base64 junk fragments — same
-        // normalisation the Lab applies, so sets compare identically.
-        const answers = type === 'TXT' ? normalizeTxtRecords(rawAnswers) : rawAnswers;
-        return { resolver: resolver.name, answers };
-      } catch (e: any) {
-        if (isCallerAbort(signal)) throw e;
-        return {
-          resolver: resolver.name,
-          answers: null,
-          error: e?.name === 'AbortError' || e?.name === 'TimeoutError' ? 'Timed out' : 'Request failed',
-        };
-      }
-    }),
-  );
-}
-
-/** Propagation rows + shared verdict/headline in one call (dashboard). */
-export async function fetchPropagationWithVerdict(
-  domain: string, type: string, signal?: AbortSignal, lang: 'en' | 'bn' = 'en',
-): Promise<{
-  rows: PropagationResult[];
-  summary: ReturnType<typeof propagationVerdict>['summary'];
-  headline: string;
-}> {
-  const rows = await fetchPropagation(domain, type, signal);
-  const { summary, headline } = propagationVerdict(rows, lang);
-  return { rows, summary, headline };
-}
-
-/* ---------- Subdomains from CT logs (shares CT cache with SSL) ---------- */
+/* ---------- Cert Spotter issuances (SSL, shares CT cache) ---------- */
 const certSpotterCache = new Map<string, { at: number; promise: Promise<any[]> }>();
 const CERT_SPOTTER_TTL_MS = 10 * 60 * 1000;
 
@@ -992,62 +865,6 @@ export function fetchCertSpotterIssuances(
   certSpotterCache.set(key, { at: Date.now(), promise });
   // Shared promise: caller abort stops waiting, not the shared fetch.
   return withCallerAbort(promise, signal);
-}
-
-export function fetchSubdomains(
-  domain: string, signal?: AbortSignal,
-): Promise<SubdomainList> {
-  const cached = getCachedCt(domain);
-  if (cached?.subdomains) {
-    const list = [...cached.subdomains] as SubdomainList;
-    if (cached.subdomainsTruncated) list.truncated = true;
-    return withCallerAbort(Promise.resolve(list), signal);
-  }
-  if (cached?.subdomainsNegative) return withCallerAbort(Promise.resolve([]), signal);
-  return withCallerAbort(
-    dedupeInFlight(`subdomains:${domain.toLowerCase()}`, () => fetchSubdomainsInner(domain)),
-    signal,
-  );
-}
-
-async function fetchSubdomainsInner(domain: string): Promise<SubdomainList> {
-  // CertSpotter primary (also fills the shared SSL cache).
-  let spotterEmpty = false;
-  let rateLimited = false;
-  try {
-    const issuances = await fetchCertSpotterIssuances(domain);
-    const { subdomains } = cacheFromSpotterIssuances(domain, issuances);
-    if (subdomains.length > 0) return subdomains;
-    spotterEmpty = true;
-  } catch (e: any) {
-    rateLimited = e?.message === 'rate-limited';
-  }
-  // crt.sh fallback with one retry on 502/network failure.
-  try {
-    const entries = await fetchCrtShEntries(`%.${domain}`);
-    const names = entries.flatMap((e: any) => String(e?.name_value || '').split('\n'));
-    const subdomains = capSubdomains(extractSubdomains(names, domain));
-    const ssl = selectCrtShCert(entries, domain);
-    writeCtCache(domain, {
-      ...(subdomains.length
-        ? { subdomains: [...subdomains], subdomainsTruncated: subdomains.truncated }
-        : {}),
-      ...(ssl ? { ssl: { ...ssl, fetchedAt: new Date().toISOString() } } : {}),
-    });
-    if (subdomains.length > 0) return subdomains;
-    if (spotterEmpty) {
-      // Both sources answered empty: definitive negative, cached 30m.
-      writeCtCache(domain, { subdomainsNegativeAt: Date.now() });
-      return [];
-    }
-  } catch {
-    // fall through to unknown below
-  }
-  // Empty + failure is unknown, never "No subdomains found".
-  if (rateLimited) {
-    throw new Error('Subdomain status unknown — CT lookup is rate-limited right now, try again in a minute.');
-  }
-  throw new Error('Subdomain status unknown — certificate-transparency lookup failed. Please retry.');
 }
 
 /* ---------- Visitor IPv4 / IPv6 (dual-stack / leak) ---------- */

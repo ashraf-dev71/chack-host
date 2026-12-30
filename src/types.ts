@@ -155,24 +155,10 @@ export interface CloudflareTrace {
 
 export interface LatencyTestResult {
   cloudflareLatency: number | null;
-  googleLatency: number | null;
   status: 'idle' | 'testing' | 'completed' | 'failed';
   lastChecked?: string;
   /** Honest provenance, e.g. "reused from Cloudflare trace" / cached flag. */
   cloudflareNote?: string;
-  googleNote?: string;
-}
-
-export interface ClientDeviceInfo {
-  browser: string;
-  os: string;
-  screenResolution: string;
-  language: string;
-  platform: string;
-  connectionType?: string;
-  downlink?: number;
-  rtt?: number;
-  online: boolean;
 }
 
 export interface SearchHistoryItem {
