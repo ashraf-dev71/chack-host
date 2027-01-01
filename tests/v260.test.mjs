@@ -111,11 +111,11 @@ check('responsive + glass guards (360 / 768 / wide, dark + light)', () => {
   assert.match(app, /md:col-span-2 xl:col-span-6/);
 });
 
-check('version 2.6.0 everywhere, SEO files present', () => {
+check('version 2.6.1 everywhere, SEO files present', () => {
   const pkg = JSON.parse(src('package.json'));
-  assert.equal(pkg.version, '2.6.0');
+  assert.equal(pkg.version, '2.6.1');
   assert.ok(pkg.scripts.test.includes('tests/v260.test.mjs'));
-  assert.ok(src('public/sw.js').includes('checkhost-v2.6.0-shell'));
+  assert.ok(src('public/sw.js').includes('checkhost-v2.6.1-shell'));
   assert.ok(src('README.md').includes('**v2.6.0**'));
   assert.ok(src('index.html').includes('<title>CheckHost'));
 });

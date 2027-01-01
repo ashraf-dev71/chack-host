@@ -1,16 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { 
-  Globe2, 
-  Server, 
-  Mail, 
-  ShieldCheck, 
-  Copy, 
-  Check, 
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  Globe2,
+  Server,
+  Mail,
+  ShieldCheck,
+  Copy,
+  Check,
   ExternalLink,
   Activity,
   Layers,
-  ArrowRight
+  ArrowRight,
+  Radar,
+  ChevronDown
 } from 'lucide-react';
+
+// Lazy AND only mounted after the "Check resolvers" tap: closed = no chunk
+// download, no requests.
+const ResolverCheckPanel = lazy(() => import('./ResolverCheckPanel'));
 import type { DomainDNSData, DnsSecurityItem } from '../types';
 import { displayDomain, pick, t, type Lang } from '../i18n';
 import { copyText, showToast } from './copyText';
@@ -34,6 +40,8 @@ export function DomainDNSCard({
   const [activeTab, setActiveTab] = useState<RecordTab>('all');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [copyFailedKey, setCopyFailedKey] = useState<string | null>(null);
+  const [resolverOpen, setResolverOpen] = useState(false);
+  const [resolverMounted, setResolverMounted] = useState(false);
   const [copiedZone, setCopiedZone] = useState(false);
   const [zoneCopyFailed, setZoneCopyFailed] = useState(false);
   const copyTimer = useRef<number | undefined>(undefined);
@@ -553,6 +561,45 @@ export function DomainDNSCard({
             <p className="text-[11px] text-slate-400 mt-2">{L(dnsData.security!.dnssecNote, 'DNSSEC ডেলিগেশন অবস্থার জন্য WHOIS / RDAP কার্ড দেখুন।')}</p>
           </div>
         )}
+
+        {/* Resolver check — one compact button below the records; the panel
+            (and its requests) exist only after the tap. */}
+        <div className="mt-5 pt-4 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <button
+              type="button"
+              aria-expanded={resolverOpen}
+              aria-controls="resolver-check-panel"
+              onClick={() => {
+                setResolverMounted(true);
+                setResolverOpen((v) => !v);
+              }}
+              className="inline-flex min-h-11 items-center gap-2 px-4 rounded-xl bg-white hover:bg-slate-100 text-sm font-bold text-slate-800 border border-slate-200 shadow-sm transition-colors cursor-pointer"
+            >
+              <Radar className="h-4 w-4 shrink-0 text-blue-600" aria-hidden="true" />
+              <span>{t(lang, 'resolverCheckBtn')}</span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${resolverOpen ? 'rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+            <span className="text-xs text-slate-500">{t(lang, 'resolverCheckHint')}</span>
+          </div>
+          {resolverMounted && (
+            <div id="resolver-check-panel" hidden={!resolverOpen}>
+              <Suspense
+                fallback={(
+                  <div
+                    className="mt-4 h-40 rounded-2xl bg-slate-50 border border-slate-200 animate-pulse"
+                    aria-label={t(lang, 'checking')}
+                  />
+                )}
+              >
+                <ResolverCheckPanel key={dnsData.domain} lang={lang} domain={dnsData.domain} />
+              </Suspense>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

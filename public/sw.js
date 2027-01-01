@@ -14,7 +14,7 @@
 // NOTE: this cache name is bumped by hand each release (a service worker
 // cannot import package.json). Keep it in sync with package.json "version"
 // or old caches are never purged. Current: v2.5.0.
-const CACHE = 'checkhost-v2.6.0-shell';
+const CACHE = 'checkhost-v2.6.1-shell';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
